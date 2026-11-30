@@ -132,7 +132,7 @@ function render(state, config = loadConfig()) {
   const stateText = runState ? text(runState, 'status-state') : text('state —', 'status-state');
   const normalLine = [projectText, durationText, burnText, text('Todos: —', 'status-metadata'), stateText];
   if (config.preset === 'normal') {
-    return { type: 'col', props: { gap: 0 }, children: [row(firstLine), row(normalLine)] };
+    return row([...firstLine, ...normalLine]);
   }
   const secondLine = [
     ...normalLine,
@@ -140,7 +140,7 @@ function render(state, config = loadConfig()) {
     text('Retry: manual', 'status-metadata'),
     state?.app?.cli_version ? text(`Codex ${state.app.cli_version}`, 'status-metadata') : null,
   ].filter(Boolean);
-  return { type: 'col', props: { gap: 0 }, children: [row(firstLine), row(secondLine)] };
+  return row([...firstLine, ...secondLine]);
 }
 
 const TOOL = {
@@ -158,7 +158,7 @@ function respond(method, params = {}) {
     return {
       protocolVersion: '2025-06-18',
       capabilities: { tools: {}, resources: {} },
-      serverInfo: { name: 'agent-dashboard', version: '0.1.5' },
+      serverInfo: { name: 'agent-dashboard', version: '0.1.6' },
     };
   }
   if (method === 'ping') return {};
