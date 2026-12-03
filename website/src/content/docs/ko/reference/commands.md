@@ -5,7 +5,7 @@ sidebar:
   order: 1
 ---
 
-agent-dashboard는 4개의 커맨드를 제공합니다.
+agent-dashboard는 7개의 커맨드를 제공합니다.
 
 ## /agent-dashboard:setup
 
@@ -102,7 +102,8 @@ check-ai --json   # 스크립팅용 JSON 출력
 
 ## /agent-dashboard:update
 
-statusLine shim을 복구하거나 상태를 확인합니다 (보통은 자동으로 처리됩니다).
+사용 가능한 각 호스트의 Agent Dashboard 플러그인을 업데이트합니다. 최신 버전이면
+설치 변경 없이 종료합니다. 기존 statusLine 연동은 그대로 유지됩니다.
 
 ### 사용 예시
 
@@ -112,17 +113,14 @@ statusLine shim을 복구하거나 상태를 확인합니다 (보통은 자동�
 
 ### 사용 시점
 
-일반적으로는 실행할 필요가 없습니다. `statusLine`은 매 렌더링마다 최신 설치 버전을 자동으로
-찾아내는 고정 shim 경로(`plugins/data/agent-dashboard-agent-dashboard/statusline.mjs`)를
-가리키므로, `SessionStart` 훅이 `/plugin update agent-dashboard` 이후에도 계속 최신 상태를
-유지해 줍니다. 훅을 비활성화했거나 상태줄이 갱신되지 않을 때만 이 커맨드를 실행하세요.
+각 marketplace 메타데이터를 새로 고치고 오래된 플러그인만 업데이트합니다. Claude Code와
+Codex는 별도 설치를 사용하므로 각각 처리하며, Codex는 모든 세션을 종료해야 캐시를
+교체할 수 있습니다.
 
 ### 동작 방식
 
-1. 고정된 데이터 디렉터리 경로에 shim을 설치하거나 최신화하고, `settings.json`(`CLAUDE_CONFIG_DIR`가
-   설정되어 있으면 `$CLAUDE_CONFIG_DIR/settings.json`, 아니면 `~/.claude/settings.json`)의
-   `statusLine`이 그 경로를 가리키도록 설정합니다
-2. shim이 현재 어떤 빌드를 가리키는지 보고합니다
+1. marketplace 메타데이터를 새로 고치고 오래된 Agent Dashboard 플러그인만 업데이트합니다
+2. 각 호스트가 업데이트되었는지 또는 이미 최신인지 보고합니다
 
 `settings.json`이 변경된 경우 다음 상호작용부터 바로 적용됩니다 — 재시작은 필요하지 않습니다.
 

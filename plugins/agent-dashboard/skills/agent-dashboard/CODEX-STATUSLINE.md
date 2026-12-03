@@ -1,6 +1,6 @@
 # Codex status line 설정
 
-Codex의 `/statusline` 편집기는 Agent Dashboard의 레이아웃을 편집하지 않습니다. Agent Dashboard provider가 읽는 설정 파일에서 프리셋을 선택합니다.
+Codex의 `/statusline` 편집기는 Agent Dashboard의 레이아웃을 편집하지 않습니다. `$agent-dashboard` 스킬에 설정 화면을 열어 달라고 요청하거나, 설치된 플러그인 디렉터리에서 `node mcp/setup.mjs`를 실행하세요. 터미널에서 항목을 선택하고 순서를 변경하며 예시를 확인할 수 있습니다.
 
 Windows 기본 경로:
 
@@ -8,7 +8,7 @@ Windows 기본 경로:
 %APPDATA%\agent-dashboard\codex-statusline.json
 ```
 
-파일을 만들고 다음처럼 지정합니다.
+기존 프리셋 설정도 사용할 수 있습니다.
 
 ```json
 {
@@ -16,7 +16,7 @@ Windows 기본 경로:
 }
 ```
 
-지원 값은 `compact`, `normal`, `detailed`입니다. 설정을 바꾼 뒤 Codex TUI를 재시작하면 적용됩니다.
+지원 값은 `compact`, `normal`, `detailed`입니다. 설정 화면에서 저장한 항목 목록이 있으면 프리셋보다 우선합니다.
 
 - `compact`: 모델, context, 5시간/7일 quota, 상태
 - `normal`: 모델/사용량 줄과 작업공간, 세션 시간, burn rate, Todo 상태, agent 상태를 두 줄로 표시

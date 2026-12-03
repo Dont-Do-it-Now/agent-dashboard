@@ -19,7 +19,7 @@ MCP status-line snapshot with a smaller, explicitly documented field set.
 | `burnRate`, token speed, Todo progress, tool/agent activity | Supported by Claude widgets | Burn rate is derived from Codex totals; unavailable Todo/tool values remain visible as `—`; agent state is supported |
 | Retry countdown | Display-only when an adapter supplies retry state | Manual retry state is shown; the provider cannot restart a Codex turn |
 | Automatic restart, quota resume, delayed prompt injection | Not claimed; host resume commands remain manual | Not claimed; Codex queue/resume remains manual |
-| Layout configuration | `/agent-dashboard:setup` and Claude config | `codex-statusline.json` with `compact`, `normal`, or `detailed` |
+| Layout configuration | `/agent-dashboard:setup` and Claude config | Interactive terminal setup or `codex-statusline.json` |
 
 ### Codex status line
 
@@ -27,7 +27,23 @@ After selecting `Agent Dashboard` in `/statusline`, Codex renders the native
 provider footer. The default layout is `detailed` and can show the model,
 context bar, context tokens, cost, confirmed 5-hour/7-day limits, workspace
 and Git branch, session duration, burn rate, Todo/tool placeholders, and agent
-state. Configure it on Windows with:
+state. To select and reorder items with an example preview, ask the
+`$agent-dashboard` skill to open the interactive setup, or run this command
+from the installed plugin directory in a terminal:
+
+```text
+node mcp/setup.mjs
+```
+
+Choose a starting layout, select and reorder items, then review and save. The
+preview uses the latest values received by an updated Agent Dashboard provider;
+it shows when those values were received and may reflect another active thread.
+Items unsupported by the Codex snapshot cannot be selected. Preview data
+is stored locally alongside the configuration and may include workspace and
+thread details.
+
+Codex CLI does not support Claude's `/agent-dashboard:setup` custom slash
+command. The setup saves its selection in:
 
 ```text
 %APPDATA%\\agent-dashboard\\codex-statusline.json
@@ -37,9 +53,10 @@ state. Configure it on Windows with:
 { "preset": "detailed" }
 ```
 
-Use `compact` or `normal` instead of `detailed` and restart the Codex TUI after
-changing the file. Codex's native `Configure Status Line` editor does not edit
-this provider's layout.
+Existing preset-only configurations accept `compact`, `normal`, or `detailed`.
+Once saved by interactive setup, the selected items take precedence over the
+preset. Codex's native `Configure Status Line` editor does not edit this
+provider's layout.
 
 The Codex integration keeps the same visual structure while distinguishing
 source quality: values derived from the workspace or provider session clock are

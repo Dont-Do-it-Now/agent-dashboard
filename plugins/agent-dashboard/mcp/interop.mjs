@@ -1,0 +1,107 @@
+import os from 'node:os';
+import path from 'node:path';
+import fs from 'node:fs';
+
+const MAX_SIZE = 64 * 1024;
+const VALID_STATUSES = new Set(['idle', 'running', 'waiting_for_quota', 'paused', 'completed', 'error']);
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+// ponytail: flat module-level cache; per-process isolation sufficient (each MCP server is its own process)
+let _cache = null;
+let _cacheAt = 0;
+const CACHE_TTL = 4000;
+
+function interopDir() {
+  if (process.platform === 'win32') {
+    return path.join(process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local'), 'agent-interop', 'v1');
+  }
+  if (process.platform === 'darwin') {
+    return path.join(os.homedir(), 'Library', 'Application Support', 'agent-interop', 'v1');
+  }
+  const runtime = process.env.XDG_RUNTIME_DIR;
+  if (runtime) return path.join(runtime, 'agent-interop', 'v1');
+  return path.join(process.env.XDG_STATE_HOME || path.join(os.homedir(), '.local', 'state'), 'agent-interop', 'v1');
+}
+
+function stripAnsi(value) {
+  return typeof value === 'string'
+    ? value.replace(/\x1b\[[0-9;]*[a-zA-Z]/g, '').replace(/[\r\n]/g, '')
+    : value;
+}
+
+function validate(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  if (raw.schema_version !== 1) return null;
+  for (const f of ['plugin', 'provider', 'session_id', 'instance_id', 'sequence', 'updated_at', 'expires_at', 'status']) {
+    if (raw[f] == null) return null;
+  }
+  if (!VALID_STATUSES.has(raw.status)) return null;
+  const exp = new Date(raw.expires_at);
+  if (!Number.isFinite(exp.getTime()) || exp < new Date()) return null;
+  return raw;
+}
+
+function scanDir() {
+  const dir = interopDir();
+  let entries;
+  try { entries = fs.readdirSync(dir); } catch { return []; }
+  const result = [];
+  for (const name of entries) {
+    if (!UUID_RE.test(name)) continue;
+    const fp = path.join(dir, name);
+    try {
+      const st = fs.lstatSync(fp);
+      if (st.isSymbolicLink() || st.size > MAX_SIZE) continue;
+      const raw = JSON.parse(fs.readFileSync(fp, 'utf8'));
+      const snap = validate(raw);
+      if (!snap || snap.instance_id !== name) continue;
+      result.push(snap);
+    } catch { /* silent */ }
+  }
+  return result;
+}
+
+/** Returns validated, non-expired snapshots matching the given host session_id. */
+export function readInteropSnapshots(sessionId) {
+  if (!sessionId) return [];
+  const now = Date.now();
+  if (!_cache || now - _cacheAt >= CACHE_TTL) {
+    _cache = scanDir();
+    _cacheAt = now;
+  }
+  return _cache.filter(s => s.session_id === sessionId);
+}
+
+/** Formats B&M snapshot fields into display segments per user config. */
+export function formatInteropSegments(snap, cfg) {
+  if (!snap) return [];
+  const fields = Array.isArray(cfg?.fields)
+    ? cfg.fields
+    : ['mode', 'model', 'effort', 'ctxReduction', 'resume', 'retry'];
+  const out = [];
+  for (const f of fields) {
+    let v;
+    if (f === 'mode') {
+      v = snap.mode != null ? `Lv.${snap.mode}` : null;
+    } else if (f === 'model') {
+      v = snap.model?.actual != null ? String(snap.model.actual) : null;
+    } else if (f === 'effort') {
+      v = snap.model?.effort != null ? String(snap.model.effort) : null;
+    } else if (f === 'ctxReduction') {
+      const { original_tokens: orig, submitted_tokens: sub, measurement } = snap.context ?? {};
+      if (orig > 0 && sub != null) {
+        const pct = Math.round((1 - sub / orig) * 100);
+        v = `${measurement === 'estimated' ? '~' : ''}${pct}%↓`;
+      }
+    } else if (f === 'resume') {
+      v = snap.resume?.enabled === true ? 'Resume ON' : snap.resume?.enabled === false ? 'Resume OFF' : null;
+    } else if (f === 'retry') {
+      const at = snap.resume?.retry_at;
+      if (at) {
+        const ms = new Date(at).getTime() - Date.now();
+        v = ms > 0 ? `retry ${Math.ceil(ms / 60000)}m` : 'retry soon';
+      }
+    }
+    if (v != null) out.push(stripAnsi(String(v)));
+  }
+  return out;
+}

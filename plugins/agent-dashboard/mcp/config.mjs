@@ -4,7 +4,7 @@ import fs from 'node:fs';
 
 const PRESETS = new Set(['compact', 'normal', 'detailed']);
 
-function defaultConfigPath() {
+export function defaultConfigPath() {
   if (process.env.AGENT_DASHBOARD_CODEX_CONFIG) {
     return process.env.AGENT_DASHBOARD_CODEX_CONFIG;
   }
@@ -18,7 +18,22 @@ export function loadConfig() {
   try {
     const parsed = JSON.parse(fs.readFileSync(defaultConfigPath(), 'utf8'));
     const preset = PRESETS.has(parsed?.preset) ? parsed.preset : 'detailed';
-    return { preset };
+    return {
+      preset,
+      ...(Array.isArray(parsed?.items) ? { items: parsed.items.filter((item) => typeof item === 'string') } : {}),
+      ...(Array.isArray(parsed?.rows) && parsed.rows.every(Array.isArray)
+        ? { rows: parsed.rows.map((row) => row.filter((item) => typeof item === 'string')) } : {}),
+      emoji: parsed?.emoji !== false,
+      limitMode: parsed?.limitMode === 'used' ? 'used' : 'remaining',
+      externalProvider: parsed?.externalProvider?.enabled === true
+        ? {
+            enabled: true,
+            fields: Array.isArray(parsed.externalProvider.fields)
+              ? parsed.externalProvider.fields.filter(f => typeof f === 'string')
+              : undefined,
+          }
+        : { enabled: false },
+    };
   } catch {
     return { preset: 'detailed' };
   }

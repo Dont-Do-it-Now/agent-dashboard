@@ -5,7 +5,7 @@ sidebar:
   order: 1
 ---
 
-agent-dashboard provides six commands for setup, usage checking, shell integration, and updating.
+agent-dashboard provides seven commands for setup, usage checking, shell integration, plugin update checks, and updating.
 
 ## /agent-dashboard:setup
 
@@ -103,7 +103,8 @@ check-ai --json   # JSON output for scripting
 
 ## /agent-dashboard:update
 
-Repair or verify the statusLine shim (usually automatic).
+Update the Agent Dashboard plugin in each available host. If no newer version exists,
+no installation changes are made.
 
 ### Usage
 
@@ -113,18 +114,15 @@ Repair or verify the statusLine shim (usually automatic).
 
 ### When to Use
 
-Normally unnecessary — `statusLine` points at a permanent shim path
-(`plugins/data/agent-dashboard-agent-dashboard/statusline.mjs`) that resolves the newest
-installed build on every render, so a `SessionStart` hook keeps it current automatically after
-`/plugin update agent-dashboard`. Run this command only if you have hooks disabled or the
-status line is not updating.
+The command refreshes the marketplace metadata, updates stale plugin installations, and
+reports when no update is available. Claude and Codex use separate plugin installations;
+Codex sessions must be closed before its cache can be replaced. The command also keeps the
+existing status-line integration intact.
 
 ### What It Does
 
-1. Installs or refreshes the shim at the permanent data-directory path and points
-   `statusLine` in `settings.json` at it — `$CLAUDE_CONFIG_DIR/settings.json` if that
-   variable is set, `~/.claude/settings.json` otherwise
-2. Reports which build the shim currently resolves to
+1. Refreshes marketplace metadata and updates stale Agent Dashboard plugin installations
+2. Reports which host installations changed and which were already current
 
 If `settings.json` changed, it takes effect at your next interaction with Claude Code — no
 restart is needed.

@@ -173,6 +173,36 @@ Turn 4 owns `modBandDefault`: always write or remove it as the chosen option say
 
 If the user picks band or both, tell them: the band draws in the terminal and the desktop Code tab only (VS Code and `claude -p` keep the status line), and `/agent-dashboard-band off` brings the status line back for the current session.
 
+**Turn 5 — Usage depletion warning and forecast:**
+
+Ask whether to enable the token/rate-limit forecast warning. Options:
+
+- **Off (recommended)** — do not add `extension.forecast`.
+- **Warn me** — write `extension.forecast.enabled = true` and ask for a warning threshold (default `85%`).
+
+When enabled, also ask for the sample window (default `60` minutes) and minimum samples (default `3`). Explain that the forecast is an estimate based on observed usage and never changes a host session by itself.
+
+**Turn 6 — Model and reasoning policy:**
+
+Ask how the dashboard should react when the forecast projects quota exhaustion. Options:
+
+- **Off (recommended)** — write `extension.adaptive.mode = "off"`.
+- **Warn** — display a recommendation when a configured fallback model/effort is supported.
+- **Ask before switching** — request confirmation before a supported host action.
+- **Auto at a safe turn boundary** — allow only a verified host adapter to act; otherwise remain a warning/manual action.
+
+Ask which provider policies to configure (`claude`, `codex`, or both) and collect fallback levels as `modelId` plus `effort` pairs. Never invent a model catalog: accept only IDs confirmed by the host or leave the provider's `levels` empty. Write `cooldownMinutes` (default `10`) and `restoreAfterReset` (default `false`) without removing unrelated provider settings.
+
+**Turn 7 — Reset retry and resume guidance:**
+
+Ask how to handle a quota reset. Options:
+
+- **Manual guidance only (recommended)** — write `extension.retry.enabled = false`.
+- **Countdown and queued-state display** — write `extension.retry.enabled = true` with `resetDelaySeconds` (default `60`), `maxAttempts` (default `3`), `maxWaitMinutes` (default `360`), and `verifyReset = true`.
+- **Automatic retry when the host explicitly supports it** — store the same guarded values, but explain that current Claude Code and Codex releases do not provide a verified durable scheduler or same-session prompt delivery; the dashboard must remain in manual mode until a native host adapter is available.
+
+Never implement a timer, background process, prompt injection, PTY input, or CLI restart from this setup command. The `retryCountdown` widget is display-only unless a native host adapter supplies a verified status.
+
 **If arguments provided (direct mode):**
 
 Use the provided arguments directly.
@@ -239,6 +269,39 @@ Preset characters: `M`=model, `C`=context, `b`=contextBar, `%`=contextPercentage
 }
 ```
 
+**For extension controls** (merge only the sections selected in Turns 5–7):
+
+```json
+{
+  "extension": {
+    "forecast": {
+      "enabled": true,
+      "windowMinutes": 60,
+      "minSamples": 3,
+      "warningPercent": 85
+    },
+    "adaptive": {
+      "mode": "warn",
+      "cooldownMinutes": 10,
+      "restoreAfterReset": false,
+      "providers": {
+        "claude": { "levels": [{ "modelId": "claude-sonnet", "effort": "medium" }] },
+        "codex": { "levels": [{ "modelId": "gpt-5.6-sol", "effort": "medium" }] }
+      }
+    },
+    "retry": {
+      "enabled": true,
+      "resetDelaySeconds": 60,
+      "maxAttempts": 3,
+      "maxWaitMinutes": 360,
+      "verifyReset": true
+    }
+  }
+}
+```
+
+The example levels are placeholders only. Replace them with model IDs and effort values confirmed by the active host; do not assume that a provider accepts them.
+
 **For tagStatus patterns** (add to any config, default is `["v*"]`):
 ```json
 {
@@ -304,8 +367,9 @@ This command:
    version is installed there yet
 
 **Note**: After `/plugin update agent-dashboard`, the status line picks up the new version
-automatically — no follow-up command is needed. Run `/agent-dashboard:update` only if you
-have hooks disabled or the status line is not updating.
+automatically — no follow-up command is needed. Run `/agent-dashboard:update` to update the
+plugin in both available hosts. The existing status-line hook remains responsible
+for applying the newest installed build.
 
 ## Examples
 

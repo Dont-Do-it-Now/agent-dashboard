@@ -51,7 +51,8 @@ installed build on every render, so `/plugin update` alone is enough.
 
 If the status line still shows the old version, restart Claude Code once — a `SessionStart`
 hook installs the shim and migrates `settings.json` automatically, and it only needs to run
-once. If it persists after restarting, run `/agent-dashboard:update` to repair it manually
+once. If it persists after restarting, run `/agent-dashboard:update` to update the plugin and
+repair the shim when needed
 (this is also the fix if you have hooks disabled):
 
 ```bash

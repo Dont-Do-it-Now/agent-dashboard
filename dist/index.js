@@ -703,7 +703,7 @@ function hashToken(token) {
 }
 
 // scripts/version.ts
-var VERSION = "0.1.3";
+var VERSION = "0.1.6";
 
 // scripts/utils/debug.ts
 var DEBUG = process.env.DEBUG === "agent-dashboard" || process.env.DEBUG === "1" || process.env.DEBUG === "true";

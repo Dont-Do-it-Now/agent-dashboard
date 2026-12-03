@@ -1,11 +1,42 @@
 #!/usr/bin/env node
 
-import { execFileSync } from 'node:child_process';
-import { loadConfig } from './config.mjs';
+import { execFile } from 'node:child_process';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { defaultConfigPath, loadConfig } from './config.mjs';
+import { buildItems, formatItemValue } from './widgets.mjs';
+import { readInteropSnapshots, formatInteropSegments } from './interop.mjs';
 
 const URI = 'ui://agent-dashboard/statusline';
 const TOOL_NAME = 'agent-dashboard-statusline';
 const sessionStarts = new Map();
+const branchCache = new Map();
+const branchRefreshes = new Map();
+const lastGoodTrees = new Map();
+const BRANCH_CACHE_TTL = 5000;
+let lastPreviewAt = 0;
+let previewWriting = false;
+
+function savePreview(items) {
+  const now = Date.now();
+  if (previewWriting || now - lastPreviewAt < 5000) return;
+  previewWriting = true;
+  lastPreviewAt = now;
+  const target = `${defaultConfigPath()}.preview.json`;
+  const temporary = `${target}.${process.pid}.tmp`;
+  const values = Object.fromEntries(Object.entries(items).map(([id, item]) => [id, item?.children?.[0] ?? null]));
+  (async () => {
+    try {
+      await fs.mkdir(path.dirname(target), { recursive: true });
+      await fs.writeFile(temporary, JSON.stringify({ updatedAt: now, values }), { encoding: 'utf8', mode: 0o600 });
+      await fs.rename(temporary, target);
+    } catch {
+      await fs.unlink(temporary).catch(() => {});
+    } finally {
+      previewWriting = false;
+    }
+  })();
+}
 
 const text = (value, color = null) => ({
   type: 'text',
@@ -40,23 +71,36 @@ function formatDuration(milliseconds) {
 
 function tokenTotal(total) {
   if (!total || typeof total !== 'object') return null;
-  const fields = ['input_tokens', 'cache_read_tokens', 'cache_write_tokens', 'other_input_tokens', 'output_tokens'];
-  const values = fields.map((field) => total[field]).filter(Number.isFinite);
-  return values.length > 0 ? values.reduce((sum, value) => sum + value, 0) : null;
+  if (!Number.isFinite(total.total_input_tokens) || !Number.isFinite(total.output_tokens)) return null;
+  return total.total_input_tokens + total.output_tokens;
 }
 
 function gitBranch(cwd) {
   if (!cwd) return null;
-  try {
-    const branch = execFileSync('git', ['-C', cwd, 'branch', '--show-current'], {
-      encoding: 'utf8',
-      timeout: 250,
-      stdio: ['ignore', 'pipe', 'ignore'],
-    }).trim();
-    return branch || null;
-  } catch {
-    return null;
+  const now = Date.now();
+  const cached = branchCache.get(cwd);
+  if (!cached || now - cached.updatedAt >= BRANCH_CACHE_TTL) {
+    if (!branchRefreshes.has(cwd)) {
+      const refresh = new Promise((resolve) => {
+        execFile('git', ['-C', cwd, 'branch', '--show-current'], {
+          encoding: 'utf8',
+          timeout: 250,
+          windowsHide: true,
+          stdio: ['ignore', 'pipe', 'ignore'],
+        }, (_error, stdout) => {
+          branchCache.set(cwd, { branch: stdout?.trim() || null, updatedAt: Date.now() });
+          branchRefreshes.delete(cwd);
+          resolve();
+        });
+      });
+      branchRefreshes.set(cwd, refresh);
+    }
   }
+  return cached?.branch ?? null;
+}
+
+function fallbackTree(sessionId) {
+  return lastGoodTrees.get(sessionId) ?? { type: 'text', children: ['Statusline recovering…'] };
 }
 
 function resetLabel(window) {
@@ -103,6 +147,14 @@ function render(state, config = loadConfig()) {
     ? Math.round(totalTokens / (elapsedMs / 60_000))
     : null;
   const branch = gitBranch(workspace);
+  const items = buildItems(state, { elapsedMs, branch, limitMode: config.limitMode });
+  if (thread.id) {
+    const snap = readInteropSnapshots(thread.id)[0] ?? null;
+    const segs = formatInteropSegments(snap, config.externalProvider);
+    if (segs.length) items['bm'] = text(segs.join(' '), 'status-metadata');
+  }
+
+  if (state?.thread) savePreview(items);
 
   const modelText = text(`◆ ${model}`, 'status-model');
   const contextText = contextBar(context?.used_percentage)
@@ -118,6 +170,27 @@ function render(state, config = loadConfig()) {
     const reset = resetLabel(window);
     return text(`${label}: ${Math.round(remaining)}%${reset ? ` (${reset})` : ''}`, 'status-limit');
   };
+  if (Array.isArray(config.rows) || Array.isArray(config.items) || config.emoji === false) {
+    const presets = {
+      compact: ['model', 'context', 'limit5h', 'limit7d', 'state', 'bm'],
+      normal: ['model', 'context', 'tokens', 'cost', 'limit5h', 'limit7d', 'project', 'branch', 'duration', 'burnRate', 'todos', 'state', 'bm'],
+      detailed: ['model', 'context', 'tokens', 'cost', 'limit5h', 'limit7d', 'project', 'branch', 'duration', 'burnRate', 'todos', 'state', 'tools', 'retry', 'version', 'bm'],
+    };
+    const rows = Array.isArray(config.rows) ? config.rows : [config.items ?? presets[config.preset] ?? presets.detailed];
+    const children = [];
+    for (const [rowIndex, ids] of rows.entries()) {
+      if (rowIndex > 0) children.push('\n');
+      let first = true;
+      for (const id of ids) {
+        if (!Object.hasOwn(items, id) || !items[id]) continue;
+        if (!first) children.push(' ');
+        const item = items[id];
+        children.push({ ...item, children: [formatItemValue(id, item.children[0], config.emoji !== false)] });
+        first = false;
+      }
+    }
+    return { type: 'text', children };
+  }
   const limits = [limitText('5h', primary), limitText('7d', secondary)].filter(Boolean);
   const firstLine = [modelText, contextText, tokensText, costText, ...limits].filter(Boolean);
 
@@ -174,8 +247,16 @@ function respond(method, params = {}) {
   if (method === 'resources/read') {
     if (params.uri !== URI) throw new Error('Unknown resource URI');
     const state = params._meta?.['com.openai/codex-statusline-state'] ?? {};
+    const sessionId = state?.thread?.id || 'default';
+    let tree;
+    try {
+      tree = render(state);
+      lastGoodTrees.set(sessionId, tree);
+    } catch {
+      tree = fallbackTree(sessionId);
+    }
     return {
-      contents: [{ uri: URI, mimeType: 'application/json', text: JSON.stringify(render(state)) }],
+      contents: [{ uri: URI, mimeType: 'application/json', text: JSON.stringify(tree) }],
     };
   }
   throw new Error(`Method not found: ${method}`);
