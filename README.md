@@ -3,7 +3,7 @@
 ![License](https://img.shields.io/github/license/Dont-Do-it-Now/agent-dashboard)
 ![Stars](https://img.shields.io/github/stars/Dont-Do-it-Now/agent-dashboard)
 
-Agent Dashboard is a status-line and session-visibility plugin for Claude Code and Codex CLI. It provides host-specific context, usage, cost, rate-limit, session, and activity information without pretending that one host exposes another host's data.
+Agent Dashboard is a status-line and session-visibility plugin for Claude Code and Codex CLI, with a standalone status-line command for Antigravity CLI (agy). It provides host-specific context, usage, cost, rate-limit, session, and activity information without pretending that one host exposes another host's data.
 
 ## Feature overview
 
@@ -20,6 +20,8 @@ MCP status-line snapshot with a smaller, explicitly documented field set.
 | Retry countdown | Display-only when an adapter supplies retry state | Manual retry state is shown; the provider cannot restart a Codex turn |
 | Automatic restart, quota resume, delayed prompt injection | Not claimed; host resume commands remain manual | Not claimed; Codex queue/resume remains manual |
 | Layout configuration | `/agent-dashboard:setup` and Claude config | Interactive terminal setup or `codex-statusline.json` |
+
+> Antigravity CLI (agy) runs the same `dist/index.js` renderer as Claude Code's native status line, so its behavior matches the Claude Code column above. See [Antigravity CLI (agy)](#antigravity-cli-agy) under Installation.
 
 ### Codex status line
 
@@ -71,6 +73,7 @@ remains manual because a status-line provider cannot dispatch a new turn.
 | Claude Code | v2.1.332 verified | Effort/model fields, lifecycle event mapping, extension policy and retry countdown display | Verified locally |
 | Codex CLI | v0.171.0+ | Native `agent-dashboard` MCP statusline provider and setup/status Skill | Supported when `tui_extensions_statusline` is enabled |
 | Codex CLI | v0.172.0 verified | `queue --thread --message` can target an existing session when invoked manually | Manual queue only; no native scheduler |
+| Antigravity CLI (agy) | — | Standalone `agent-dashboard` npm binary as `statusLine.command`; auto-configured by `agent-cli-dashboard`'s postinstall when `~/.gemini/antigravity-cli` exists | Supported |
 
 Agent Dashboard does not claim automatic quota resume or delayed prompt injection. The Codex TUI footer is rendered by the official MCP statusline provider contract and refreshes automatically after the provider is selected.
 
