@@ -5,6 +5,20 @@
 
 Agent Dashboard is a status-line and session-visibility plugin for Claude Code and Codex CLI, with a standalone status-line command for Antigravity CLI (agy). It provides host-specific context, usage, cost, rate-limit, session, and activity information without pretending that one host exposes another host's data.
 
+## At a glance
+
+**Shows:** context usage (progress bar + tokens), cost, 5-hour/7-day rate limits, project/session info (Git branch, duration), burn rate, Todo/tool/agent activity, and more — configurable via themes, presets, and widget toggles.
+
+**Install:**
+
+| Host | Steps |
+|---|---|
+| Antigravity CLI (agy) | 1 command: `npm i -g agent-cli-dashboard` — auto-configures the status line |
+| Claude Code | 2 commands: `/plugin marketplace add` + `/plugin install` |
+| Codex CLI | 3 commands + one manual selection in `/statusline` (required by Codex's MCP provider contract) |
+
+Exact commands per host are in [Installation](#installation).
+
 ## Feature overview
 
 The important distinction is the host boundary: Claude Code supplies the full
