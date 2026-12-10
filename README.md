@@ -7,17 +7,36 @@ Agent Dashboard is a status-line and session-visibility plugin for Claude Code a
 
 ## At a glance
 
-**Shows:** context usage (progress bar + tokens), cost, 5-hour/7-day rate limits, project/session info (Git branch, duration), burn rate, Todo/tool/agent activity, and more — configurable via themes, presets, and widget toggles.
+| Shows | Configurable via |
+|---|---|
+| Context usage (progress bar + tokens), cost, 5-hour/7-day rate limits | Themes, presets |
+| Project/session info (Git branch, duration), burn rate | Widget toggles |
+| Todo/tool/agent activity | Display mode (compact/normal/detailed) |
 
 **Install:**
 
-| Host | Steps |
-|---|---|
-| Antigravity CLI (agy) | 1 command: `npm i -g agent-cli-dashboard` — auto-configures the status line |
-| Claude Code | 2 commands: `/plugin marketplace add` + `/plugin install` |
-| Codex CLI | 3 commands + one manual selection in `/statusline` (required by Codex's MCP provider contract) |
+Antigravity CLI (agy) — one command, auto-configures the status line:
 
-Exact commands per host are in [Installation](#installation).
+```bash
+npm i -g agent-cli-dashboard
+```
+
+Claude Code:
+
+```
+/plugin marketplace add Dont-Do-it-Now/agent-dashboard
+/plugin install agent-dashboard
+```
+
+Codex CLI — same two steps, plus one more (its MCP provider contract requires enabling the feature flag and a manual `/statusline` selection):
+
+```bash
+codex plugin marketplace add Dont-Do-it-Now/agent-dashboard
+codex plugin add agent-dashboard@agent-dashboard
+codex features enable tui_extensions_statusline
+```
+
+Full details per host are in [Installation](#installation).
 
 ## Feature overview
 
