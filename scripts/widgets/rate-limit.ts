@@ -14,6 +14,7 @@ import { getColorForPercent, colorize, getTheme } from '../utils/colors.js';
 import { ICON } from '../utils/emoji.js';
 import { formatTimeRemaining } from '../utils/formatters.js';
 import { isZaiProvider } from '../utils/provider.js';
+import { isAntigravityHost } from '../utils/antigravity-stdin.js';
 
 type LabelKey = '5h' | '7d_all' | '7d_sonnet' | '7d_fable';
 type LimitKey = keyof UsageLimits;
@@ -42,10 +43,15 @@ function getLimitData(limits: UsageLimits | null | undefined, key: LimitKey): Ra
 }
 
 /**
- * Check if Anthropic rate limits should be hidden (z.ai uses different quota system)
+ * Check if Anthropic rate limits should be hidden (z.ai uses different quota system,
+ * and Antigravity CLI without quota data should not display an Anthropic API warning).
  */
-function shouldHideAnthropicLimits(): boolean {
-  return isZaiProvider();
+function shouldHideAnthropicLimits(ctx?: WidgetContext): boolean {
+  if (isZaiProvider()) return true;
+  if (ctx && isAntigravityHost(ctx.stdin) && !ctx.rateLimits?.five_hour && !ctx.rateLimits?.seven_day) {
+    return true;
+  }
+  return false;
 }
 
 /**
@@ -63,7 +69,7 @@ export const rateLimit5hWidget: Widget<RateLimitData> = {
   name: '5h Rate Limit',
 
   async getData(ctx: WidgetContext): Promise<RateLimitData | null> {
-    if (shouldHideAnthropicLimits()) return null;
+    if (shouldHideAnthropicLimits(ctx)) return null;
     const { rateLimits } = ctx;
     // Show warning if API failed (only in this widget to avoid duplicates)
     if (!rateLimits?.five_hour && !rateLimits?.seven_day) {
@@ -86,7 +92,7 @@ export const rateLimit7dWidget: Widget<RateLimitData> = {
   name: '7d Rate Limit',
 
   async getData(ctx: WidgetContext): Promise<RateLimitData | null> {
-    if (shouldHideAnthropicLimits()) return null;
+    if (shouldHideAnthropicLimits(ctx)) return null;
     return getLimitData(ctx.rateLimits, 'seven_day');
   },
 
@@ -109,7 +115,7 @@ export const rateLimit7dSonnetWidget: Widget<RateLimitData> = {
   name: '7d Sonnet Rate Limit',
 
   async getData(ctx: WidgetContext): Promise<RateLimitData | null> {
-    if (shouldHideAnthropicLimits()) return null;
+    if (shouldHideAnthropicLimits(ctx)) return null;
     if (!hasScopedWeeklyLimits(ctx.config.plan)) return null;
     return getLimitData(ctx.rateLimits, 'seven_day_sonnet');
   },
@@ -131,7 +137,7 @@ export const rateLimit7dFableWidget: Widget<RateLimitData> = {
   name: '7d Fable Rate Limit',
 
   async getData(ctx: WidgetContext): Promise<RateLimitData | null> {
-    if (shouldHideAnthropicLimits()) return null;
+    if (shouldHideAnthropicLimits(ctx)) return null;
     if (!hasScopedWeeklyLimits(ctx.config.plan)) return null;
     return getLimitData(ctx.rateLimits, 'seven_day_fable');
   },

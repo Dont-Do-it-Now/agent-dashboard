@@ -1635,6 +1635,55 @@ var costWidget = {
   }
 };
 
+// scripts/utils/antigravity-stdin.ts
+function isAntigravityHost(stdin) {
+  return stdin.product === "antigravity";
+}
+function normalizeStdinInput(stdin) {
+  if (!isAntigravityHost(stdin)) {
+    return stdin;
+  }
+  const normalized = { ...stdin };
+  if (!normalized.workspace && stdin.cwd) {
+    normalized.workspace = { current_dir: stdin.cwd };
+  }
+  if (normalized.cost && normalized.cost.total_cost_usd === void 0 && typeof normalized.cost.total_usd === "number") {
+    normalized.cost = {
+      ...normalized.cost,
+      total_cost_usd: normalized.cost.total_usd
+    };
+  }
+  if (!normalized.effort && stdin.model?.effort) {
+    normalized.effort = { level: stdin.model.effort };
+  }
+  if (!normalized.session_name && stdin.conversation_title) {
+    normalized.session_name = stdin.conversation_title;
+  }
+  return normalized;
+}
+function parseAntigravityQuota(stdin) {
+  const quota = stdin.quota;
+  if (!quota || typeof quota !== "object") {
+    return null;
+  }
+  const preferred = quota["gemini-weekly"];
+  const entry = preferred && typeof preferred.remaining_fraction === "number" ? preferred : Object.values(quota).find((q) => q && typeof q.remaining_fraction === "number");
+  if (!entry || typeof entry.remaining_fraction !== "number") {
+    return null;
+  }
+  const utilization = Math.max(0, Math.min(100, (1 - entry.remaining_fraction) * 100));
+  const resetsAt = entry.reset_time ?? (typeof entry.reset_in_seconds === "number" ? new Date(Date.now() + entry.reset_in_seconds * 1e3).toISOString() : null);
+  return {
+    five_hour: null,
+    seven_day: {
+      utilization,
+      resets_at: resetsAt
+    },
+    seven_day_sonnet: null,
+    seven_day_fable: null
+  };
+}
+
 // scripts/widgets/rate-limit.ts
 function renderRateLimit(data, ctx, labelKey) {
   if (data.isError) {
@@ -1656,8 +1705,13 @@ function getLimitData(limits, key) {
     resetsAt: limit.resets_at
   };
 }
-function shouldHideAnthropicLimits() {
-  return isZaiProvider();
+function shouldHideAnthropicLimits(ctx) {
+  if (isZaiProvider())
+    return true;
+  if (ctx && isAntigravityHost(ctx.stdin) && !ctx.rateLimits?.five_hour && !ctx.rateLimits?.seven_day) {
+    return true;
+  }
+  return false;
 }
 function hasScopedWeeklyLimits(plan) {
   return plan !== "pro";
@@ -1666,7 +1720,7 @@ var rateLimit5hWidget = {
   id: "rateLimit5h",
   name: "5h Rate Limit",
   async getData(ctx) {
-    if (shouldHideAnthropicLimits())
+    if (shouldHideAnthropicLimits(ctx))
       return null;
     const { rateLimits } = ctx;
     if (!rateLimits?.five_hour && !rateLimits?.seven_day) {
@@ -1682,7 +1736,7 @@ var rateLimit7dWidget = {
   id: "rateLimit7d",
   name: "7d Rate Limit",
   async getData(ctx) {
-    if (shouldHideAnthropicLimits())
+    if (shouldHideAnthropicLimits(ctx))
       return null;
     return getLimitData(ctx.rateLimits, "seven_day");
   },
@@ -1694,7 +1748,7 @@ var rateLimit7dSonnetWidget = {
   id: "rateLimit7dSonnet",
   name: "7d Sonnet Rate Limit",
   async getData(ctx) {
-    if (shouldHideAnthropicLimits())
+    if (shouldHideAnthropicLimits(ctx))
       return null;
     if (!hasScopedWeeklyLimits(ctx.config.plan))
       return null;
@@ -1708,7 +1762,7 @@ var rateLimit7dFableWidget = {
   id: "rateLimit7dFable",
   name: "7d Fable Rate Limit",
   async getData(ctx) {
-    if (shouldHideAnthropicLimits())
+    if (shouldHideAnthropicLimits(ctx))
       return null;
     if (!hasScopedWeeklyLimits(ctx.config.plan))
       return null;
@@ -5786,11 +5840,12 @@ async function main() {
   setTheme(config.theme);
   setSeparatorStyle(config.separator);
   const translations = getTranslations(config);
-  const stdin = await readStdin();
-  if (!stdin) {
+  const rawStdin = await readStdin();
+  if (!rawStdin) {
     console.log(colorize(ICON.warning, COLORS.yellow));
     return;
   }
+  const stdin = normalizeStdinInput(rawStdin);
   const renderMode = resolveRenderMode(process.env);
   if (renderMode.printSettings) {
     console.log(JSON.stringify({ bandDefault: config.modBandDefault === true }));
@@ -5823,7 +5878,9 @@ async function main() {
   }
   const stdinLimits = parseStdinRateLimits(stdin);
   let rateLimits;
-  if (!stdinLimits) {
+  if (isAntigravityHost(stdin)) {
+    rateLimits = stdinLimits ?? parseAntigravityQuota(stdin);
+  } else if (!stdinLimits) {
     rateLimits = await fetchUsageLimits(config.cache.ttlSeconds);
   } else if (hasScopedWeeklyLimits(config.plan)) {
     const apiLimits = await fetchUsageLimits(config.cache.ttlSeconds);

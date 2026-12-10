@@ -10,9 +10,15 @@
  * @handbook 3.5-display-mode-presets
  */
 export interface StdinInput {
+  /** Host product identifier (e.g. "antigravity" for Antigravity CLI) */
+  product?: string;
+  /** Working directory (provided by Antigravity CLI) */
+  cwd?: string;
   model: {
     id: string;
     display_name: string;
+    /** Reasoning effort level (provided on model object by Antigravity CLI) */
+    effort?: string;
   };
   workspace: {
     current_dir: string;
@@ -51,6 +57,12 @@ export interface StdinInput {
   };
   cost: {
     total_cost_usd: number;
+    /** Total session cost in USD (Antigravity CLI) */
+    total_usd?: number;
+    /** Subagent cost in USD (Antigravity CLI) */
+    subagent_usd?: number;
+    /** Whether cost is estimated (Antigravity CLI) */
+    estimated?: boolean;
     /** Total session duration in milliseconds from Claude Code stdin */
     total_duration_ms?: number;
     /**
@@ -111,6 +123,19 @@ export interface StdinInput {
   session_id?: string;
   /** Session name set via /rename command (since v2.1.77) */
   session_name?: string;
+  /** Conversation title (Antigravity CLI) */
+  conversation_title?: string;
+  /** Quota pools from Antigravity CLI stdin */
+  quota?: Record<
+    string,
+    {
+      remaining_fraction?: number;
+      reset_time?: string;
+      reset_in_seconds?: number;
+    }
+  >;
+  /** Agent operational state (Antigravity CLI, e.g. "idle" | "working" | "tool_use") */
+  agent_state?: string;
   /** Current permission mode (base hook field) */
   permission_mode?: string;
   /** Remote session info (present only in remote/bridge mode) */

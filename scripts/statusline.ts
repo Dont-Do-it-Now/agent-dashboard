@@ -27,6 +27,7 @@ import { resolveRenderMode, resolveModLayout, isPaneOverview, MOD_UNAVAILABLE_WI
 import { renderPaneView } from './views/index.js';
 import { renderOverview } from './views/overview.js';
 import { markBand, clearBand, isBandActive } from './utils/band-marker.js';
+import { isAntigravityHost, normalizeStdinInput, parseAntigravityQuota } from './utils/antigravity-stdin.js';
 
 // The plugin's own config, not one of Claude Code's files, so it deliberately
 // stays on homedir() rather than following CLAUDE_CONFIG_DIR: setup writes it to
@@ -141,11 +142,12 @@ async function main(): Promise<void> {
   const translations = getTranslations(config);
 
   // Read stdin
-  const stdin = await readStdin();
-  if (!stdin) {
+  const rawStdin = await readStdin();
+  if (!rawStdin) {
     console.log(colorize(ICON.warning, COLORS.yellow));
     return;
   }
+  const stdin = normalizeStdinInput(rawStdin);
 
   const renderMode = resolveRenderMode(process.env);
 
@@ -186,11 +188,13 @@ async function main(): Promise<void> {
     return;
   }
 
-  // Build rate limits: prefer stdin, fallback to API
+  // Build rate limits: prefer stdin, fallback to API (skip Anthropic API on Antigravity host)
   const stdinLimits = parseStdinRateLimits(stdin);
   let rateLimits: UsageLimits | null;
 
-  if (!stdinLimits) {
+  if (isAntigravityHost(stdin)) {
+    rateLimits = stdinLimits ?? parseAntigravityQuota(stdin);
+  } else if (!stdinLimits) {
     // Stdin rate_limits not yet available — full API fallback
     rateLimits = await fetchUsageLimits(config.cache.ttlSeconds);
   } else if (hasScopedWeeklyLimits(config.plan)) {
