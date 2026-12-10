@@ -1,5 +1,5 @@
 {
-  "name": "agent-dashboard",
+  "name": "agent-cli-dashboard",
   "version": "0.1.6",
   "type": "module",
   "description": "Agent Dashboard status line for Claude Code with multi-CLI usage monitoring, context, rate limits, and cost tracking",
@@ -8,6 +8,11 @@
     "agent-dashboard": "dist/index.js",
     "agent-dashboard-check": "dist/check-usage.js"
   },
+  "files": [
+    "dist",
+    "scripts/postinstall.mjs",
+    "scripts/setup-agy.mjs"
+  ],
   "scripts": {
     "build": "node scripts/build.js",
     "postinstall": "node scripts/postinstall.mjs",
