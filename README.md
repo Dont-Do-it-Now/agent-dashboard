@@ -164,6 +164,26 @@ git clone https://github.com/Dont-Do-it-Now/agent-dashboard.git "${CLAUDE_CONFIG
 > and note that manual installs do not get automatic version pickup — `git pull` and update the path
 > yourself after each release.
 
+### Antigravity CLI (agy)
+
+```bash
+npm i -g agent-cli-dashboard
+```
+
+This installs the `agent-dashboard` and `agent-dashboard-check` commands. If
+`~/.gemini/antigravity-cli` already exists (Antigravity CLI is installed),
+the global install automatically configures its `settings.json` to use
+`agent-dashboard` as the `statusLine.command`. The automatic setup never
+overwrites an existing custom `statusLine.command` and never fails the
+install.
+
+If Antigravity CLI is installed after Agent Dashboard, or the automatic
+setup was skipped, reinstall to re-run it:
+
+```bash
+npm i -g agent-cli-dashboard --force
+```
+
 ## Display Modes
 
 **Compact (1 line) - Default:**
