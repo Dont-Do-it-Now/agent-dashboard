@@ -84,7 +84,10 @@ export function buildItems(state, { elapsedMs = 0, branch = null, limitMode = 'r
   const modelName = typeof model.display_name === 'string' && model.display_name ? model.display_name : null;
   const asText = (value, color) => typeof value === 'string' && value ? text(value, color) : null;
   const numberText = (value, color = 'status-usage') => Number.isFinite(value) ? text(tokens(value), color) : null;
-  const modelText = modelName ? text(`◆ ${modelName}`, 'status-model') : null;
+  const modelLabel = modelName
+    ? `◆ ${modelName}${model.reasoning_level ? ` (${model.reasoning_level})` : ''}`
+    : null;
+  const modelText = modelLabel ? text(modelLabel, 'status-model') : null;
   const projectText = project ? text(`📁 ${project}`, 'status-path') : null;
   const branchText = branch ? text(`(${branch})`, 'status-branch') : null;
   const usageText = tokens(context.used_tokens) !== null && tokens(context.context_window_size) !== null
@@ -96,7 +99,7 @@ export function buildItems(state, { elapsedMs = 0, branch = null, limitMode = 'r
   const version = state?.app?.cli_version ? text(`Codex ${state.app.cli_version}`) : null;
   const items = {
     model: modelText,
-    'model-with-reasoning': modelName ? text(`◆ ${modelName}${model.reasoning_level ? ` (${model.reasoning_level})` : ''}`, 'status-model') : null,
+    'model-with-reasoning': modelText,
     reasoning: asText(model.reasoning_level, 'status-model'),
     'current-dir': asText(cwd, 'status-path'),
     'project-name': projectText,

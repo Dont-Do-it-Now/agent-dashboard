@@ -156,7 +156,10 @@ function render(state, config = loadConfig()) {
 
   if (state?.thread) savePreview(items);
 
-  const modelText = text(`◆ ${model}`, 'status-model');
+  const modelText = text(
+    `◆ ${model}${thread.model?.reasoning_level ? ` (${thread.model.reasoning_level})` : ''}`,
+    'status-model'
+  );
   const contextText = contextBar(context?.used_percentage)
     ? text(`ctx ${contextBar(context.used_percentage)}`, 'status-usage')
     : null;
