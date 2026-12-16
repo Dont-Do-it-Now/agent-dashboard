@@ -56,30 +56,35 @@ export function parseAntigravityQuota(stdin: StdinInput): UsageLimits | null {
     return null;
   }
 
-  const preferred = quota['gemini-weekly'];
-  const entry =
-    preferred && typeof preferred.remaining_fraction === 'number'
-      ? preferred
-      : Object.values(quota).find((q) => q && typeof q.remaining_fraction === 'number');
+  const parseEntry = (entry: {
+    remaining_fraction?: number;
+    reset_time?: string;
+    reset_in_seconds?: number;
+  } | undefined) => {
+    if (!entry || typeof entry.remaining_fraction !== 'number') return null;
+    return {
+      utilization: Math.max(0, Math.min(100, (1 - entry.remaining_fraction) * 100)),
+      resets_at:
+        entry.reset_time ??
+        (typeof entry.reset_in_seconds === 'number'
+          ? new Date(Date.now() + entry.reset_in_seconds * 1000).toISOString()
+          : null),
+    };
+  };
 
-  if (!entry || typeof entry.remaining_fraction !== 'number') {
-    return null;
-  }
+  const fiveHour = parseEntry(quota['gemini-5h']);
+  const sevenDay = parseEntry(quota['gemini-weekly']);
+  const fiveHourClaude = parseEntry(quota['3p-5h']);
+  const sevenDayClaude = parseEntry(quota['3p-weekly']);
 
-  const utilization = Math.max(0, Math.min(100, (1 - entry.remaining_fraction) * 100));
-  const resetsAt =
-    entry.reset_time ??
-    (typeof entry.reset_in_seconds === 'number'
-      ? new Date(Date.now() + entry.reset_in_seconds * 1000).toISOString()
-      : null);
+  if (!fiveHour && !sevenDay && !fiveHourClaude && !sevenDayClaude) return null;
 
   return {
-    five_hour: null,
-    seven_day: {
-      utilization,
-      resets_at: resetsAt,
-    },
+    five_hour: fiveHour,
+    seven_day: sevenDay,
     seven_day_sonnet: null,
     seven_day_fable: null,
+    five_hour_claude: fiveHourClaude,
+    seven_day_claude: sevenDayClaude,
   };
 }

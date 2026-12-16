@@ -25,6 +25,17 @@ function renderRateLimit(data: RateLimitData, ctx: WidgetContext, labelKey: Labe
   }
 
   const { translations: t } = ctx;
+  if (isAntigravityHost(ctx.stdin) && (labelKey === '5h' || labelKey === '7d_all')) {
+    const key: LimitKey = labelKey === '5h' ? 'five_hour' : 'seven_day';
+    const claudeKey: LimitKey = labelKey === '5h' ? 'five_hour_claude' : 'seven_day_claude';
+    const formatProvider = (name: string, value: RateLimitData | null): string => {
+      if (!value) return `${name}--`;
+      const rendered = `${name}${value.utilization}%`;
+      return value.resetsAt ? `${rendered} (${formatTimeRemaining(value.resetsAt, t)})` : rendered;
+    };
+    return `${t.labels[labelKey]}: ${formatProvider('gemini-', getLimitData(ctx.rateLimits, key))} / ${formatProvider('3p-', getLimitData(ctx.rateLimits, claudeKey))}`;
+  }
+
   const color = getColorForPercent(data.utilization);
   const label = `${t.labels[labelKey]}: ${colorize(`${data.utilization}%`, color)}`;
 

@@ -24,6 +24,7 @@ const API_URL = 'https://api.anthropic.com/api/oauth/usage';
 const API_TIMEOUT_MS = 5000;
 const MAX_RETRY_AFTER_MS = 10000;
 const STALE_FALLBACK_SECONDS = STALE_CACHE_TTL_SECONDS;
+const FAILURE_BACKOFF_SECONDS = NEGATIVE_CACHE_SECONDS;
 
 /**
  * In-memory cache Map: tokenHash -> CacheEntry
@@ -47,6 +48,14 @@ let lastTokenHash: string | null = null;
  */
 function getCacheFilePath(tokenHash: string): string {
   return fileCachePath(`cache-${tokenHash}.json`);
+}
+
+/**
+ * Cross-process failure marker. Statusline renders are separate processes, so
+ * the in-memory negative cache alone cannot prevent repeated failed requests.
+ */
+function getFailureCacheFilePath(tokenHash: string): string {
+  return fileCachePath(`failure-${tokenHash}.json`);
 }
 
 /**
@@ -106,6 +115,16 @@ export async function fetchUsageLimits(ttlSeconds: number = 300): Promise<UsageL
     return fileCacheRaw.data;
   }
 
+  // Share the short negative backoff across fresh statusline processes.
+  const failureMarker = await loadFileCache<boolean>(
+    getFailureCacheFilePath(tokenHash),
+    FAILURE_BACKOFF_SECONDS
+  );
+  if (failureMarker?.data === true) {
+    debugLog('api', 'Cross-process failure backoff hit');
+    return await loadFileCache(tokenHash, STALE_FALLBACK_SECONDS);
+  }
+
   // Check if there's already a pending request for this token
   const pending = pendingRequests.get(tokenHash);
   if (pending) {
@@ -130,6 +149,7 @@ export async function fetchUsageLimits(ttlSeconds: number = 300): Promise<UsageL
       timestamp: Date.now(),
       isError: true,
     });
+    await saveFileCache(getFailureCacheFilePath(tokenHash), true);
 
     // Fall back to stale cache
     if (staleMemory && !staleMemory.isError) return staleMemory.data;

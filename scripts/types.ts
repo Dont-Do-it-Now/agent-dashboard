@@ -517,6 +517,15 @@ export interface UsageLimits {
     utilization: number;
     resets_at: string | null;
   } | null;
+  /** Antigravity's separate Claude/GPT quota buckets. */
+  five_hour_claude?: {
+    utilization: number;
+    resets_at: string | null;
+  } | null;
+  seven_day_claude?: {
+    utilization: number;
+    resets_at: string | null;
+  } | null;
 }
 
 /**

@@ -47,6 +47,7 @@ const CLEANUP_INTERVAL_MS = 3_600_000;
  */
 const CLEANABLE_PREFIXES = [
   'cache-',
+  'failure-',
   'codex-usage-',
   'gemini-usage-',
   'antigravity-usage-',

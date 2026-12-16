@@ -148,7 +148,7 @@ function render(state, config = loadConfig()) {
     : null;
   const branch = gitBranch(workspace);
   const items = buildItems(state, { elapsedMs, branch, limitMode: config.limitMode });
-  if (thread.id) {
+  if (thread.id && config.externalProvider?.enabled === true) {
     const snap = readInteropSnapshots(thread.id)[0] ?? null;
     const segs = formatInteropSegments(snap, config.externalProvider);
     if (segs.length) items['bm'] = text(segs.join(' '), 'status-metadata');
