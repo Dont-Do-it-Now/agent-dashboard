@@ -7,8 +7,7 @@ const VALID_STATUSES = new Set(['idle', 'running', 'waiting_for_quota', 'paused'
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 // ponytail: flat module-level cache; per-process isolation sufficient (each MCP server is its own process)
 let _cache = null;
-let _cacheAt = 0;
-const CACHE_TTL = 4000;
+let _watcher = null;
 
 function interopDir() {
   if (process.platform === 'win32') {
@@ -40,35 +39,77 @@ function validate(raw) {
   return raw;
 }
 
+function isNewer(candidate, current) {
+  if (!current) return true;
+  const candidateSequence = Number(candidate.sequence);
+  const currentSequence = Number(current.sequence);
+  if (Number.isFinite(candidateSequence) && Number.isFinite(currentSequence) && candidateSequence !== currentSequence) {
+    return candidateSequence > currentSequence;
+  }
+  return Date.parse(candidate.updated_at) >= Date.parse(current.updated_at);
+}
+
+function readSnapshot(dir, name) {
+  if (!UUID_RE.test(name)) return null;
+  const fp = path.join(dir, name);
+  try {
+    const st = fs.lstatSync(fp);
+    if (st.isSymbolicLink() || st.size > MAX_SIZE) return null;
+    const snap = validate(JSON.parse(fs.readFileSync(fp, 'utf8')));
+    return snap && snap.instance_id === name ? snap : null;
+  } catch {
+    return null;
+  }
+}
+
+function rememberSnapshot(snap) {
+  if (!snap) return;
+  const current = _cache.get(snap.session_id);
+  if (isNewer(snap, current)) _cache.set(snap.session_id, snap);
+}
+
 function scanDir() {
   const dir = interopDir();
   let entries;
-  try { entries = fs.readdirSync(dir); } catch { return []; }
-  const result = [];
+  try { entries = fs.readdirSync(dir); } catch { return new Map(); }
+  const result = new Map();
   for (const name of entries) {
-    if (!UUID_RE.test(name)) continue;
-    const fp = path.join(dir, name);
-    try {
-      const st = fs.lstatSync(fp);
-      if (st.isSymbolicLink() || st.size > MAX_SIZE) continue;
-      const raw = JSON.parse(fs.readFileSync(fp, 'utf8'));
-      const snap = validate(raw);
-      if (!snap || snap.instance_id !== name) continue;
-      result.push(snap);
-    } catch { /* silent */ }
+    const snap = readSnapshot(dir, name);
+    if (!snap) continue;
+    const current = result.get(snap.session_id);
+    if (isNewer(snap, current)) result.set(snap.session_id, snap);
   }
   return result;
+}
+
+function startWatcher() {
+  if (_watcher) return;
+  const dir = interopDir();
+  try {
+    _watcher = fs.watch(dir, { persistent: false }, (_event, name) => {
+      if (typeof name !== 'string') return;
+      const snap = readSnapshot(dir, name);
+      if (snap) rememberSnapshot(snap);
+    });
+    _watcher.on('error', () => { _watcher = null; });
+  } catch {
+    // The initial snapshot map remains usable when watching is unavailable.
+  }
 }
 
 /** Returns validated, non-expired snapshots matching the given host session_id. */
 export function readInteropSnapshots(sessionId) {
   if (!sessionId) return [];
-  const now = Date.now();
-  if (!_cache || now - _cacheAt >= CACHE_TTL) {
+  if (!_cache) {
     _cache = scanDir();
-    _cacheAt = now;
+    startWatcher();
   }
-  return _cache.filter(s => s.session_id === sessionId);
+  const snapshot = _cache.get(sessionId);
+  if (!snapshot || Date.parse(snapshot.expires_at) < Date.now()) {
+    _cache.delete(sessionId);
+    return [];
+  }
+  return [snapshot];
 }
 
 /** Formats B&M snapshot fields into display segments per user config. */
