@@ -234,7 +234,7 @@ function respond(method, params = {}) {
     return {
       protocolVersion: '2025-06-18',
       capabilities: { tools: {}, resources: {} },
-      serverInfo: { name: 'agent-dashboard', version: '0.1.7' },
+      serverInfo: { name: 'agent-dashboard', version: '0.1.8' },
     };
   }
   if (method === 'ping') return {};

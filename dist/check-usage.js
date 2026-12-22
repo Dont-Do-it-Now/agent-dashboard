@@ -95,7 +95,7 @@ function hashToken(token) {
 }
 
 // scripts/version.ts
-var VERSION = "0.1.7";
+var VERSION = "0.1.8";
 
 // scripts/utils/debug.ts
 var DEBUG = process.env.DEBUG === "agent-dashboard" || process.env.DEBUG === "1" || process.env.DEBUG === "true";
@@ -121,6 +121,7 @@ var CACHE_CLEANUP_AGE_SECONDS = 3600;
 var CLEANUP_INTERVAL_MS = 36e5;
 var CLEANABLE_PREFIXES = [
   "cache-",
+  "failure-",
   "codex-usage-",
   "gemini-usage-",
   "antigravity-usage-",
@@ -194,11 +195,15 @@ var API_URL = "https://api.anthropic.com/api/oauth/usage";
 var API_TIMEOUT_MS = 5e3;
 var MAX_RETRY_AFTER_MS = 1e4;
 var STALE_FALLBACK_SECONDS = STALE_CACHE_TTL_SECONDS;
+var FAILURE_BACKOFF_SECONDS = NEGATIVE_CACHE_SECONDS;
 var usageCacheMap = /* @__PURE__ */ new Map();
 var pendingRequests = /* @__PURE__ */ new Map();
 var lastTokenHash = null;
 function getCacheFilePath(tokenHash) {
   return fileCachePath(`cache-${tokenHash}.json`);
+}
+function getFailureCacheFilePath(tokenHash) {
+  return fileCachePath(`failure-${tokenHash}.json`);
 }
 function isCacheValid(tokenHash, ttlSeconds) {
   const cache = usageCacheMap.get(tokenHash);
@@ -238,6 +243,14 @@ async function fetchUsageLimits(ttlSeconds = 300) {
     usageCacheMap.set(tokenHash, { data: fileCacheRaw.data, timestamp: fileCacheRaw.timestamp });
     return fileCacheRaw.data;
   }
+  const failureMarker = await loadFileCache2(
+    getFailureCacheFilePath(tokenHash),
+    FAILURE_BACKOFF_SECONDS
+  );
+  if (failureMarker?.data === true) {
+    debugLog("api", "Cross-process failure backoff hit");
+    return await loadFileCache2(tokenHash, STALE_FALLBACK_SECONDS);
+  }
   const pending = pendingRequests.get(tokenHash);
   if (pending) {
     return pending;
@@ -255,6 +268,7 @@ async function fetchUsageLimits(ttlSeconds = 300) {
       timestamp: Date.now(),
       isError: true
     });
+    await saveFileCache2(getFailureCacheFilePath(tokenHash), true);
     if (staleMemory && !staleMemory.isError)
       return staleMemory.data;
     const staleFile = await loadFileCache2(tokenHash, STALE_FALLBACK_SECONDS);

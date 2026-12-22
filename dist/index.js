@@ -703,7 +703,7 @@ function hashToken(token) {
 }
 
 // scripts/version.ts
-var VERSION = "0.1.7";
+var VERSION = "0.1.8";
 
 // scripts/utils/debug.ts
 var DEBUG = process.env.DEBUG === "agent-dashboard" || process.env.DEBUG === "1" || process.env.DEBUG === "true";
@@ -729,6 +729,7 @@ var CACHE_CLEANUP_AGE_SECONDS = 3600;
 var CLEANUP_INTERVAL_MS = 36e5;
 var CLEANABLE_PREFIXES = [
   "cache-",
+  "failure-",
   "codex-usage-",
   "gemini-usage-",
   "antigravity-usage-",
@@ -802,11 +803,15 @@ var API_URL = "https://api.anthropic.com/api/oauth/usage";
 var API_TIMEOUT_MS = 5e3;
 var MAX_RETRY_AFTER_MS = 1e4;
 var STALE_FALLBACK_SECONDS = STALE_CACHE_TTL_SECONDS;
+var FAILURE_BACKOFF_SECONDS = NEGATIVE_CACHE_SECONDS;
 var usageCacheMap = /* @__PURE__ */ new Map();
 var pendingRequests = /* @__PURE__ */ new Map();
 var lastTokenHash = null;
 function getCacheFilePath(tokenHash) {
   return fileCachePath(`cache-${tokenHash}.json`);
+}
+function getFailureCacheFilePath(tokenHash) {
+  return fileCachePath(`failure-${tokenHash}.json`);
 }
 function isCacheValid(tokenHash, ttlSeconds) {
   const cache = usageCacheMap.get(tokenHash);
@@ -846,6 +851,14 @@ async function fetchUsageLimits(ttlSeconds = 300) {
     usageCacheMap.set(tokenHash, { data: fileCacheRaw.data, timestamp: fileCacheRaw.timestamp });
     return fileCacheRaw.data;
   }
+  const failureMarker = await loadFileCache2(
+    getFailureCacheFilePath(tokenHash),
+    FAILURE_BACKOFF_SECONDS
+  );
+  if (failureMarker?.data === true) {
+    debugLog("api", "Cross-process failure backoff hit");
+    return await loadFileCache2(tokenHash, STALE_FALLBACK_SECONDS);
+  }
   const pending = pendingRequests.get(tokenHash);
   if (pending) {
     return pending;
@@ -863,6 +876,7 @@ async function fetchUsageLimits(ttlSeconds = 300) {
       timestamp: Date.now(),
       isError: true
     });
+    await saveFileCache2(getFailureCacheFilePath(tokenHash), true);
     if (staleMemory && !staleMemory.isError)
       return staleMemory.data;
     const staleFile = await loadFileCache2(tokenHash, STALE_FALLBACK_SECONDS);
@@ -1666,21 +1680,27 @@ function parseAntigravityQuota(stdin) {
   if (!quota || typeof quota !== "object") {
     return null;
   }
-  const preferred = quota["gemini-weekly"];
-  const entry = preferred && typeof preferred.remaining_fraction === "number" ? preferred : Object.values(quota).find((q) => q && typeof q.remaining_fraction === "number");
-  if (!entry || typeof entry.remaining_fraction !== "number") {
+  const parseEntry = (entry) => {
+    if (!entry || typeof entry.remaining_fraction !== "number")
+      return null;
+    return {
+      utilization: Math.max(0, Math.min(100, (1 - entry.remaining_fraction) * 100)),
+      resets_at: entry.reset_time ?? (typeof entry.reset_in_seconds === "number" ? new Date(Date.now() + entry.reset_in_seconds * 1e3).toISOString() : null)
+    };
+  };
+  const fiveHour = parseEntry(quota["gemini-5h"]);
+  const sevenDay = parseEntry(quota["gemini-weekly"]);
+  const fiveHourClaude = parseEntry(quota["3p-5h"]);
+  const sevenDayClaude = parseEntry(quota["3p-weekly"]);
+  if (!fiveHour && !sevenDay && !fiveHourClaude && !sevenDayClaude)
     return null;
-  }
-  const utilization = Math.max(0, Math.min(100, (1 - entry.remaining_fraction) * 100));
-  const resetsAt = entry.reset_time ?? (typeof entry.reset_in_seconds === "number" ? new Date(Date.now() + entry.reset_in_seconds * 1e3).toISOString() : null);
   return {
-    five_hour: null,
-    seven_day: {
-      utilization,
-      resets_at: resetsAt
-    },
+    five_hour: fiveHour,
+    seven_day: sevenDay,
     seven_day_sonnet: null,
-    seven_day_fable: null
+    seven_day_fable: null,
+    five_hour_claude: fiveHourClaude,
+    seven_day_claude: sevenDayClaude
   };
 }
 
@@ -1690,6 +1710,17 @@ function renderRateLimit(data, ctx, labelKey) {
     return colorize(ICON.warning, getTheme().warning);
   }
   const { translations: t } = ctx;
+  if (isAntigravityHost(ctx.stdin) && (labelKey === "5h" || labelKey === "7d_all")) {
+    const key = labelKey === "5h" ? "five_hour" : "seven_day";
+    const claudeKey = labelKey === "5h" ? "five_hour_claude" : "seven_day_claude";
+    const formatProvider = (name, value) => {
+      if (!value)
+        return `${name}--`;
+      const rendered = `${name}${value.utilization}%`;
+      return value.resetsAt ? `${rendered} (${formatTimeRemaining(value.resetsAt, t)})` : rendered;
+    };
+    return `${t.labels[labelKey]}: ${formatProvider("gemini-", getLimitData(ctx.rateLimits, key))} / ${formatProvider("3p-", getLimitData(ctx.rateLimits, claudeKey))}`;
+  }
   const color = getColorForPercent(data.utilization);
   const label = `${t.labels[labelKey]}: ${colorize(`${data.utilization}%`, color)}`;
   if (!data.resetsAt)
@@ -5886,6 +5917,7 @@ async function main() {
     const apiLimits = await fetchUsageLimits(config.cache.ttlSeconds);
     rateLimits = {
       ...stdinLimits,
+      five_hour: stdinLimits.five_hour ?? apiLimits?.five_hour ?? null,
       seven_day_sonnet: apiLimits?.seven_day_sonnet ?? null,
       seven_day_fable: apiLimits?.seven_day_fable ?? null
     };

@@ -198,10 +198,11 @@ async function main(): Promise<void> {
     // Stdin rate_limits not yet available — full API fallback
     rateLimits = await fetchUsageLimits(config.cache.ttlSeconds);
   } else if (hasScopedWeeklyLimits(config.plan)) {
-    // Hybrid: stdin for available windows, API only for seven_day_sonnet + seven_day_fable
+    // Hybrid: stdin first, API for scoped weekly limits and a 5h window stdin omits
     const apiLimits = await fetchUsageLimits(config.cache.ttlSeconds);
     rateLimits = {
       ...stdinLimits,
+      five_hour: stdinLimits.five_hour ?? apiLimits?.five_hour ?? null,
       seven_day_sonnet: apiLimits?.seven_day_sonnet ?? null,
       seven_day_fable: apiLimits?.seven_day_fable ?? null,
     };
