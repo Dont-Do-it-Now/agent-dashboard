@@ -3,11 +3,17 @@ import path from 'node:path';
 import fs from 'node:fs';
 
 const MAX_SIZE = 64 * 1024;
+const MAX_SCAN_ENTRIES = 256;
+const RESCAN_INTERVAL_MS = 10_000;
 const VALID_STATUSES = new Set(['idle', 'running', 'waiting_for_quota', 'paused', 'completed', 'error']);
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 // ponytail: flat module-level cache; per-process isolation sufficient (each MCP server is its own process)
-let _cache = null;
+let _cache = new Map();
+let _initialized = false;
+let _scanning = false;
+let _lastScanAt = 0;
 let _watcher = null;
+const _pendingReads = new Set();
 
 function interopDir() {
   if (process.platform === 'win32') {
@@ -49,13 +55,14 @@ function isNewer(candidate, current) {
   return Date.parse(candidate.updated_at) >= Date.parse(current.updated_at);
 }
 
-function readSnapshot(dir, name) {
+async function readSnapshotAsync(dir, name) {
   if (!UUID_RE.test(name)) return null;
   const fp = path.join(dir, name);
   try {
-    const st = fs.lstatSync(fp);
+    const st = await fs.promises.lstat(fp);
     if (st.isSymbolicLink() || st.size > MAX_SIZE) return null;
-    const snap = validate(JSON.parse(fs.readFileSync(fp, 'utf8')));
+    const raw = await fs.promises.readFile(fp, 'utf8');
+    const snap = validate(JSON.parse(raw));
     return snap && snap.instance_id === name ? snap : null;
   } catch {
     return null;
@@ -68,18 +75,42 @@ function rememberSnapshot(snap) {
   if (isNewer(snap, current)) _cache.set(snap.session_id, snap);
 }
 
-function scanDir() {
+function scheduleScan() {
+  const now = Date.now();
+  if (_scanning || now - _lastScanAt < RESCAN_INTERVAL_MS) return;
+  _scanning = true;
+  _lastScanAt = now;
   const dir = interopDir();
-  let entries;
-  try { entries = fs.readdirSync(dir); } catch { return new Map(); }
-  const result = new Map();
-  for (const name of entries) {
-    const snap = readSnapshot(dir, name);
-    if (!snap) continue;
-    const current = result.get(snap.session_id);
-    if (isNewer(snap, current)) result.set(snap.session_id, snap);
-  }
-  return result;
+  (async () => {
+    try {
+      const entries = await fs.promises.readdir(dir);
+      let readCount = 0;
+      for (const name of entries) {
+        if (!UUID_RE.test(name)) continue;
+        if (readCount >= MAX_SCAN_ENTRIES) break;
+        readCount += 1;
+        const snap = await readSnapshotAsync(dir, name);
+        if (snap) rememberSnapshot(snap);
+      }
+    } catch {
+      // Missing or unreadable interop directory simply leaves cache empty.
+    } finally {
+      _scanning = false;
+    }
+  })();
+}
+
+function scheduleSingleRead(dir, name) {
+  if (!UUID_RE.test(name) || _pendingReads.has(name)) return;
+  _pendingReads.add(name);
+  (async () => {
+    try {
+      const snap = await readSnapshotAsync(dir, name);
+      if (snap) rememberSnapshot(snap);
+    } finally {
+      _pendingReads.delete(name);
+    }
+  })();
 }
 
 function startWatcher() {
@@ -88,21 +119,23 @@ function startWatcher() {
   try {
     _watcher = fs.watch(dir, { persistent: false }, (_event, name) => {
       if (typeof name !== 'string') return;
-      const snap = readSnapshot(dir, name);
-      if (snap) rememberSnapshot(snap);
+      scheduleSingleRead(dir, name);
     });
     _watcher.on('error', () => { _watcher = null; });
   } catch {
-    // The initial snapshot map remains usable when watching is unavailable.
+    // The async scan cache remains usable when watching is unavailable.
   }
 }
 
-/** Returns validated, non-expired snapshots matching the given host session_id. */
+/** Returns validated, non-expired snapshots matching the given host session_id without blocking. */
 export function readInteropSnapshots(sessionId) {
   if (!sessionId) return [];
-  if (!_cache) {
-    _cache = scanDir();
+  if (!_initialized) {
+    _initialized = true;
+    scheduleScan();
     startWatcher();
+  } else if (!_watcher) {
+    scheduleScan();
   }
   const snapshot = _cache.get(sessionId);
   if (!snapshot || Date.parse(snapshot.expires_at) < Date.now()) {

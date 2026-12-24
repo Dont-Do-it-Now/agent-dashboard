@@ -14,16 +14,29 @@ const branchCache = new Map();
 const branchRefreshes = new Map();
 const lastGoodTrees = new Map();
 const BRANCH_CACHE_TTL = 5000;
+const BRANCH_ERROR_TTL = 30_000;
+const PREVIEW_INTERVAL_MS = 10_000;
+const MAX_CACHE_ENTRIES = 128;
+const MAX_STDIN_BUFFER = 2 * 1024 * 1024;
 let lastPreviewAt = 0;
 let previewWriting = false;
 
+function setBounded(map, key, value) {
+  if (map.has(key)) map.delete(key);
+  map.set(key, value);
+  while (map.size > MAX_CACHE_ENTRIES) {
+    const oldest = map.keys().next().value;
+    map.delete(oldest);
+  }
+}
+
 function savePreview(items) {
   const now = Date.now();
-  if (previewWriting || now - lastPreviewAt < 5000) return;
+  if (previewWriting || now - lastPreviewAt < PREVIEW_INTERVAL_MS) return;
   previewWriting = true;
   lastPreviewAt = now;
   const target = `${defaultConfigPath()}.preview.json`;
-  const temporary = `${target}.${process.pid}.tmp`;
+  const temporary = `${target}.${process.pid}.${now}.tmp`;
   const values = Object.fromEntries(Object.entries(items).map(([id, item]) => [id, item?.children?.[0] ?? null]));
   (async () => {
     try {
@@ -76,24 +89,39 @@ function tokenTotal(total) {
 }
 
 function gitBranch(cwd) {
-  if (!cwd) return null;
+  if (typeof cwd !== 'string' || !cwd) return null;
   const now = Date.now();
   const cached = branchCache.get(cwd);
-  if (!cached || now - cached.updatedAt >= BRANCH_CACHE_TTL) {
+  const ttl = cached?.failed ? BRANCH_ERROR_TTL : BRANCH_CACHE_TTL;
+  if (!cached || now - cached.updatedAt >= ttl) {
     if (!branchRefreshes.has(cwd)) {
-      const refresh = new Promise((resolve) => {
-        execFile('git', ['-C', cwd, 'branch', '--show-current'], {
-          encoding: 'utf8',
-          timeout: 250,
-          windowsHide: true,
-          stdio: ['ignore', 'pipe', 'ignore'],
-        }, (_error, stdout) => {
-          branchCache.set(cwd, { branch: stdout?.trim() || null, updatedAt: Date.now() });
-          branchRefreshes.delete(cwd);
-          resolve();
+      try {
+        const refresh = new Promise((resolve) => {
+          const child = execFile('git', ['-C', cwd, 'branch', '--show-current'], {
+            encoding: 'utf8',
+            timeout: 500,
+            windowsHide: true,
+            stdio: ['ignore', 'pipe', 'ignore'],
+          }, (error, stdout) => {
+            setBounded(branchCache, cwd, {
+              branch: error ? null : (stdout?.trim() || null),
+              failed: Boolean(error),
+              updatedAt: Date.now(),
+            });
+            branchRefreshes.delete(cwd);
+            resolve();
+          });
+          child.on('error', () => {
+            setBounded(branchCache, cwd, { branch: null, failed: true, updatedAt: Date.now() });
+            branchRefreshes.delete(cwd);
+            resolve();
+          });
         });
-      });
-      branchRefreshes.set(cwd, refresh);
+        branchRefreshes.set(cwd, refresh);
+      } catch {
+        setBounded(branchCache, cwd, { branch: null, failed: true, updatedAt: Date.now() });
+        branchRefreshes.delete(cwd);
+      }
     }
   }
   return cached?.branch ?? null;
@@ -140,7 +168,7 @@ function render(state, config = loadConfig()) {
   const runState = thread.agent?.state;
   const sessionId = thread.id || workspace || 'default';
   const startedAt = sessionStarts.get(sessionId) ?? Date.now();
-  sessionStarts.set(sessionId, startedAt);
+  setBounded(sessionStarts, sessionId, startedAt);
   const elapsedMs = Date.now() - startedAt;
   const totalTokens = tokenTotal(thread.usage?.total);
   const burnRate = totalTokens !== null && elapsedMs >= 60_000
@@ -229,18 +257,24 @@ const TOOL = {
   },
 };
 
+function makeRpcError(code, message) {
+  const err = new Error(message);
+  err.rpcCode = code;
+  return err;
+}
+
 function respond(method, params = {}) {
   if (method === 'initialize') {
     return {
       protocolVersion: '2025-06-18',
       capabilities: { tools: {}, resources: {} },
-      serverInfo: { name: 'agent-dashboard', version: '0.1.8' },
+      serverInfo: { name: 'agent-dashboard', version: '0.1.9' },
     };
   }
   if (method === 'ping') return {};
   if (method === 'tools/list') return { tools: [TOOL] };
   if (method === 'tools/call') {
-    if (params.name !== TOOL_NAME) throw new Error('Unknown tool name');
+    if (params.name !== TOOL_NAME) throw makeRpcError(-32602, 'Unknown tool name');
     return { content: [{ type: 'text', text: `Statusline resource: ${URI}` }] };
   }
   if (method === 'resources/list') {
@@ -248,27 +282,52 @@ function respond(method, params = {}) {
   }
   if (method === 'resources/templates/list') return { resourceTemplates: [] };
   if (method === 'resources/read') {
-    if (params.uri !== URI) throw new Error('Unknown resource URI');
-    const state = params._meta?.['com.openai/codex-statusline-state'] ?? {};
-    const sessionId = state?.thread?.id || 'default';
-    let tree;
+    if (params.uri !== URI) throw makeRpcError(-32602, 'Unknown resource URI');
+    const meta = params && typeof params === 'object' ? params._meta : null;
+    const state = meta && typeof meta['com.openai/codex-statusline-state'] === 'object' && meta['com.openai/codex-statusline-state'] !== null
+      ? meta['com.openai/codex-statusline-state']
+      : {};
+    const sessionId = typeof state?.thread?.id === 'string' && state.thread.id ? state.thread.id : 'default';
+    let serialized;
     try {
-      tree = render(state);
-      lastGoodTrees.set(sessionId, tree);
+      const tree = render(state);
+      serialized = JSON.stringify(tree);
+      setBounded(lastGoodTrees, sessionId, tree);
     } catch {
-      tree = fallbackTree(sessionId);
+      try {
+        serialized = JSON.stringify(fallbackTree(sessionId));
+      } catch {
+        serialized = '{"type":"text","children":["Statusline recovering…"]}';
+      }
     }
     return {
-      contents: [{ uri: URI, mimeType: 'application/json', text: JSON.stringify(tree) }],
+      contents: [{ uri: URI, mimeType: 'application/json', text: serialized }],
     };
   }
-  throw new Error(`Method not found: ${method}`);
+  throw makeRpcError(-32601, `Method not found: ${method}`);
 }
+
+process.on('uncaughtException', () => {
+  // Keep the stdio MCP server alive so Codex does not halt the status line.
+});
+process.on('unhandledRejection', () => {
+  // Ignore background refresh/preview errors.
+});
+process.stdout.on('error', (error) => {
+  if (error?.code === 'EPIPE') process.exit(0);
+});
+process.stdin.on('error', () => {
+  process.exit(0);
+});
 
 process.stdin.setEncoding('utf8');
 let buffer = '';
 process.stdin.on('data', (chunk) => {
   buffer += chunk;
+  if (buffer.length > MAX_STDIN_BUFFER && !buffer.includes('\n')) {
+    buffer = '';
+    return;
+  }
   while (true) {
     const newline = buffer.indexOf('\n');
     if (newline < 0) break;
@@ -287,11 +346,18 @@ process.stdin.on('data', (chunk) => {
         response.result = respond(request.method, request.params ?? {});
       }
     } catch (error) {
+      const code = error instanceof SyntaxError
+        ? -32700
+        : (Number.isInteger(error?.rpcCode) ? error.rpcCode : -32603);
       response.error = {
-        code: error instanceof SyntaxError ? -32700 : -32602,
+        code,
         message: error instanceof Error ? error.message : String(error),
       };
     }
-    process.stdout.write(`${JSON.stringify(response)}\n`);
+    try {
+      process.stdout.write(`${JSON.stringify(response)}\n`);
+    } catch {
+      // Ignore write failures; stdout error handler exits on EPIPE.
+    }
   }
 });

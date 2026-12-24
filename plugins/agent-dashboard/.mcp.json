@@ -4,7 +4,7 @@
       "command": "node",
       "args": ["./mcp/statusline.mjs", "--stdio"],
       "cwd": ".",
-      "tool_timeout_sec": 1
+      "tool_timeout_sec": 10
     }
   }
 }
