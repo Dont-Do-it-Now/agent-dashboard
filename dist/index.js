@@ -1716,10 +1716,10 @@ function renderRateLimit(data, ctx, labelKey) {
     const formatProvider = (name, value) => {
       if (!value)
         return `${name}--`;
-      const rendered = `${name}${value.utilization}%`;
+      const rendered = `${name}${colorize(`${value.utilization}%`, getColorForPercent(value.utilization))}`;
       return value.resetsAt ? `${rendered} (${formatTimeRemaining(value.resetsAt, t)})` : rendered;
     };
-    return `${t.labels[labelKey]}: ${formatProvider("gemini-", getLimitData(ctx.rateLimits, key))} / ${formatProvider("3p-", getLimitData(ctx.rateLimits, claudeKey))}`;
+    return `${t.labels[labelKey]}: ${formatProvider("gemini-", getLimitData(ctx.rateLimits, key))} / ${formatProvider("claude-", getLimitData(ctx.rateLimits, claudeKey))}`;
   }
   const color = getColorForPercent(data.utilization);
   const label = `${t.labels[labelKey]}: ${colorize(`${data.utilization}%`, color)}`;

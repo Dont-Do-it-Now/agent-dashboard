@@ -30,10 +30,10 @@ function renderRateLimit(data: RateLimitData, ctx: WidgetContext, labelKey: Labe
     const claudeKey: LimitKey = labelKey === '5h' ? 'five_hour_claude' : 'seven_day_claude';
     const formatProvider = (name: string, value: RateLimitData | null): string => {
       if (!value) return `${name}--`;
-      const rendered = `${name}${value.utilization}%`;
+      const rendered = `${name}${colorize(`${value.utilization}%`, getColorForPercent(value.utilization))}`;
       return value.resetsAt ? `${rendered} (${formatTimeRemaining(value.resetsAt, t)})` : rendered;
     };
-    return `${t.labels[labelKey]}: ${formatProvider('gemini-', getLimitData(ctx.rateLimits, key))} / ${formatProvider('3p-', getLimitData(ctx.rateLimits, claudeKey))}`;
+    return `${t.labels[labelKey]}: ${formatProvider('gemini-', getLimitData(ctx.rateLimits, key))} / ${formatProvider('claude-', getLimitData(ctx.rateLimits, claudeKey))}`;
   }
 
   const color = getColorForPercent(data.utilization);
