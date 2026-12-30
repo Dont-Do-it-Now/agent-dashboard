@@ -37,3 +37,6 @@ website/.astro/
 graphify-out/
 .superpowers
 docs/superpowers/
+
+.bm/
+.omc/
