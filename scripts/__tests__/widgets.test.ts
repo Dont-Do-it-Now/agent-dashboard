@@ -727,6 +727,34 @@ describe('widgets', () => {
       expect(result).toContain('wt:my-feature');
     });
 
+    it('renders project labels as plain terminal text and ignores unsafe remote targets', () => {
+      const ctx = createContext();
+      const data = {
+        dirName: '프로젝트\x1b[31mA',
+        subPath: 'src\nB',
+        gitBranch: 'main\x07safe',
+        worktreeName: 'wt\x1b]52;c;SYNTHETIC\x07end',
+        remoteUrl: 'https://example.test/repo\x1b]52;c;SYNTHETIC\x07',
+      };
+      const result = projectInfoWidget.render(data, ctx);
+      expect(result).not.toMatch(/[\u0000-\u000a\u000d]/);
+      expect(result).not.toContain('SYNTHETIC');
+      expect(result).not.toContain('\x1b]8;;');
+      expect(result).toContain('프로젝트A');
+      expect(result).toContain('src B');
+      expect(result).toContain('main safe');
+    });
+
+    it('does not expose URL query credentials in project hyperlink, preserves normal links', () => {
+      const ctx = createContext();
+      const result = projectInfoWidget.render({
+        dirName: 'repo', gitBranch: 'main', remoteUrl: 'https://user:SYNTHETIC@example.test/org/repo?token=SYNTHETIC#private',
+      }, ctx);
+      expect(result).not.toContain('SYNTHETIC');
+      expect(result).not.toContain('private');
+      expect(result).toContain('https://example.test/org/repo');
+    });
+
     it('should re-fetch after clearGitCacheForTest()', async () => {
       const spy = vi.spyOn(gitUtils, 'execGit').mockImplementation(async (args: string[]) => {
         if (args[0] === 'rev-parse') return 'main\n';
@@ -2514,6 +2542,13 @@ describe('widgets', () => {
 
       expect(result).toContain('»');
       expect(result).toContain('bug-fix-session');
+    });
+
+    it('strips terminal controls before truncating session name', () => {
+      const result = sessionNameWidget.render({ name: '\x1b[31m한글\n작업\x07' }, createContext());
+      expect(stripAnsi(result)).toBe('» 한글 작업');
+      expect(result).not.toContain('\x07');
+      expect(result).not.toContain('\n');
     });
 
     it('should truncate long session names to 20 chars', () => {

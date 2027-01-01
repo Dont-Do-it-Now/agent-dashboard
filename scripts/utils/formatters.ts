@@ -2,6 +2,7 @@
  * @handbook 2.1-naming-conventions
  * @tested scripts/__tests__/formatters.test.ts
  */
+import { stripVTControlCharacters } from 'node:util';
 import type { Translations } from '../types.js';
 
 /**
@@ -191,7 +192,26 @@ export function formatWindowLabel(
  * @see https://gist.github.com/egmontkob/eb114294efbcd5adb1944c9f3cb5feda
  */
 export function osc8Link(url: string, text: string): string {
-  return `\x1b]8;;${url}\x1b\\${text}\x1b]8;;\x1b\\`;
+  const label = terminalLabel(text);
+  // Do not emit untrusted control sequences, credentials, query parameters
+  // or fragments into the terminal hyperlink payload.
+  if (/[\u0000-\u0020\u007f-\u009f\\]/.test(url)) return label;
+  try {
+    const target = new URL(url);
+    if (target.protocol !== 'https:' && target.protocol !== 'http:') return label;
+    target.username = '';
+    target.password = '';
+    target.search = '';
+    target.hash = '';
+    return `\x1b]8;;${target.href}\x1b\\${label}\x1b]8;;\x1b\\`;
+  } catch {
+    return label;
+  }
+}
+
+/** Plain terminal status text; preserve visible Unicode and ordinary spaces. */
+export function terminalLabel(text: string): string {
+  return stripVTControlCharacters(text).replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ').trim();
 }
 
 const SPARK_BARS = '▁▂▃▄▅▆▇█';

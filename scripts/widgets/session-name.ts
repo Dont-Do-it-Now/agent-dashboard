@@ -8,7 +8,7 @@ import type { Widget } from './base.js';
 import type { WidgetContext, SessionNameData } from '../types.js';
 import { colorize, getTheme } from '../utils/colors.js';
 import { getTranscript } from '../utils/transcript-parser.js';
-import { truncate } from '../utils/formatters.js';
+import { truncate, terminalLabel } from '../utils/formatters.js';
 
 export const sessionNameWidget: Widget<SessionNameData> = {
   id: 'sessionName',
@@ -25,6 +25,6 @@ export const sessionNameWidget: Widget<SessionNameData> = {
   },
 
   render(data: SessionNameData, _ctx: WidgetContext): string {
-    return colorize(`» ${truncate(data.name, 20)}`, getTheme().secondary);
+    return colorize(`» ${truncate(terminalLabel(data.name), 20)}`, getTheme().secondary);
   },
 };

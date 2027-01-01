@@ -1291,6 +1291,7 @@ import { readFile as readFile3, stat as stat3 } from "fs/promises";
 import { join as join3 } from "path";
 
 // scripts/utils/formatters.ts
+import { stripVTControlCharacters } from "node:util";
 function formatTokens(tokens) {
   if (tokens >= 1e6) {
     const value = tokens / 1e6;
@@ -1402,7 +1403,24 @@ function formatWindowLabel(windowSeconds, fallback, t) {
   return `${Math.max(1, Math.round(windowSeconds / MINUTE))}${t.time.minutes}`;
 }
 function osc8Link(url, text) {
-  return `\x1B]8;;${url}\x1B\\${text}\x1B]8;;\x1B\\`;
+  const label = terminalLabel(text);
+  if (/[\u0000-\u0020\u007f-\u009f\\]/.test(url))
+    return label;
+  try {
+    const target = new URL(url);
+    if (target.protocol !== "https:" && target.protocol !== "http:")
+      return label;
+    target.username = "";
+    target.password = "";
+    target.search = "";
+    target.hash = "";
+    return `\x1B]8;;${target.href}\x1B\\${label}\x1B]8;;\x1B\\`;
+  } catch {
+    return label;
+  }
+}
+function terminalLabel(text) {
+  return stripVTControlCharacters(text).replace(/[\u0000-\u001f\u007f-\u009f]/g, " ").trim();
 }
 var SPARK_BARS = "\u2581\u2582\u2583\u2584\u2585\u2586\u2587\u2588";
 function sparkline(values) {
@@ -1957,10 +1975,10 @@ var projectInfoWidget = {
   render(data, _ctx) {
     const theme = getTheme();
     const parts = [];
-    const dirDisplay = data.subPath ? `${ICON.folder} ${data.dirName} (${data.subPath})` : `${ICON.folder} ${data.dirName}`;
+    const dirDisplay = data.subPath ? `${ICON.folder} ${terminalLabel(data.dirName)} (${terminalLabel(data.subPath)})` : `${ICON.folder} ${terminalLabel(data.dirName)}`;
     parts.push(colorize(dirDisplay, theme.folder));
     if (data.gitBranch) {
-      let branchStr = data.gitBranch;
+      let branchStr = terminalLabel(data.gitBranch);
       const aheadStr = (data.ahead ?? 0) > 0 ? `\u2191${data.ahead}` : "";
       const behindStr = (data.behind ?? 0) > 0 ? `\u2193${data.behind}` : "";
       const indicators = `${aheadStr}${behindStr}`;
@@ -1971,7 +1989,7 @@ var projectInfoWidget = {
       parts.push(colorize(branchDisplay, theme.branch));
     }
     if (data.worktreeName) {
-      parts.push(colorize(`${ICON.tree} wt:${data.worktreeName}`, theme.info));
+      parts.push(colorize(`${ICON.tree} wt:${terminalLabel(data.worktreeName)}`, theme.info));
     }
     return parts.join(" ");
   }
@@ -4894,7 +4912,7 @@ var sessionNameWidget = {
     return { name: transcript.sessionName };
   },
   render(data, _ctx) {
-    return colorize(`\xBB ${truncate(data.name, 20)}`, getTheme().secondary);
+    return colorize(`\xBB ${truncate(terminalLabel(data.name), 20)}`, getTheme().secondary);
   }
 };
 
@@ -4917,7 +4935,7 @@ var todayCostWidget = {
 };
 
 // scripts/widgets/last-prompt.ts
-import { stripVTControlCharacters } from "node:util";
+import { stripVTControlCharacters as stripVTControlCharacters2 } from "node:util";
 
 // scripts/utils/history-parser.ts
 import { open as open4, stat as stat10 } from "fs/promises";
@@ -5023,7 +5041,7 @@ var lastPromptWidget = {
   render(data, _ctx) {
     const theme = getTheme();
     const timeStr = new Date(data.timestamp).toTimeString().slice(0, 5);
-    const text = stripVTControlCharacters(data.text).replace(/[\u0000-\u001f\u007f-\u009f]/g, " ").replace(/\s+/g, " ").trim();
+    const text = stripVTControlCharacters2(data.text).replace(/[\u0000-\u001f\u007f-\u009f]/g, " ").replace(/\s+/g, " ").trim();
     return `${ICON.speech} ${colorize(timeStr, theme.secondary)} ${truncate(text, 60)}`;
   }
 };
