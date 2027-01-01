@@ -139,11 +139,29 @@ export function formatDuration(ms: number, t: { hours: string; minutes: string }
   return `${minutes}${t.minutes}`;
 }
 
+let graphemeSegmenter: Intl.Segmenter | undefined;
+
 /**
- * Truncate string to maxLen characters, appending '…' if truncated.
+ * Truncate within the original UTF-16 budget, without splitting a grapheme,
+ * and append '…' if truncated. The common printable ASCII boundary needs
+ * no Unicode segmentation, and the segmenter is initialized only on demand.
  */
 export function truncate(str: string, maxLen: number): string {
-  return str.length <= maxLen ? str : str.slice(0, maxLen) + '…';
+  if (str.length <= maxLen) return str;
+  let end = Math.max(0, Math.floor(maxLen));
+  const left = str.charCodeAt(end - 1);
+  const right = str.charCodeAt(end);
+  const asciiBoundary = left >= 32 && left <= 126 && right >= 32 && right <= 126;
+  if (end > 0 && !asciiBoundary) {
+    if (typeof Intl.Segmenter === 'function') {
+      graphemeSegmenter ??= new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+      end = graphemeSegmenter.segment(str).containing(end)?.index ?? end;
+    } else if (left >= 0xd800 && left <= 0xdbff && right >= 0xdc00 && right <= 0xdfff) {
+      // Older runtimes still avoid a malformed surrogate pair.
+      end--;
+    }
+  }
+  return str.slice(0, end) + '…';
 }
 
 /**

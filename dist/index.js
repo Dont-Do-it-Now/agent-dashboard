@@ -1379,8 +1379,23 @@ function formatDuration(ms, t) {
   }
   return `${minutes}${t.minutes}`;
 }
+var graphemeSegmenter;
 function truncate(str, maxLen) {
-  return str.length <= maxLen ? str : str.slice(0, maxLen) + "\u2026";
+  if (str.length <= maxLen)
+    return str;
+  let end = Math.max(0, Math.floor(maxLen));
+  const left = str.charCodeAt(end - 1);
+  const right = str.charCodeAt(end);
+  const asciiBoundary = left >= 32 && left <= 126 && right >= 32 && right <= 126;
+  if (end > 0 && !asciiBoundary) {
+    if (typeof Intl.Segmenter === "function") {
+      graphemeSegmenter ??= new Intl.Segmenter(void 0, { granularity: "grapheme" });
+      end = graphemeSegmenter.segment(str).containing(end)?.index ?? end;
+    } else if (left >= 55296 && left <= 56319 && right >= 56320 && right <= 57343) {
+      end--;
+    }
+  }
+  return str.slice(0, end) + "\u2026";
 }
 function clampPercent(value) {
   return Math.min(100, Math.max(0, Math.round(value)));

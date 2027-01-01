@@ -2957,6 +2957,13 @@ describe('widgets', () => {
       expect(result.endsWith(expected)).toBe(true);
     });
 
+    it('does not render a broken emoji at the prompt boundary', () => {
+      const text = 'A'.repeat(59) + '😀 tail';
+      const result = lastPromptWidget.render({ text, timestamp: '2024-01-01T12:30:00Z' }, createContext());
+      expect(result.endsWith('A'.repeat(59) + '…')).toBe(true);
+      expect(result.isWellFormed()).toBe(true);
+    });
+
     it('should truncate long prompts to 60 chars', () => {
       const ctx = createContext();
       const longText = 'A'.repeat(80);

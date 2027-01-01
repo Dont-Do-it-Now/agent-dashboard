@@ -11,11 +11,31 @@ import {
   parseModelName,
   calculatePercent,
   formatDuration,
-  formatWindowLabel, sparkline, formatElapsed } from '../utils/formatters.js';
+  formatWindowLabel, sparkline, formatElapsed, truncate } from '../utils/formatters.js';
 import type { Translations } from '../types.js';
 import { MOCK_TRANSLATIONS } from './fixtures.js';
 
 describe('formatters', () => {
+  describe('truncate Unicode boundaries', () => {
+    it('preserves ordinary ASCII and Korean limits', () => {
+      expect(truncate('abcdefgh', 4)).toBe('abcd…');
+      expect(truncate('한글 문장입니다', 4)).toBe('한글 문…');
+      expect(truncate('😀', 2)).toBe('😀');
+    });
+
+    it.each([
+      ['abc😀x', 4, 'abc…'],
+      ['a👍🏽b', 3, 'a…'],
+      ['a👨‍👩‍👧‍👦b', 5, 'a…'],
+      ['abe\u0301z', 3, 'ab…'],
+      ['x🇰🇷z', 3, 'x…'],
+      ['a1\uFE0F\u20E3b', 2, 'a…'],
+    ])('keeps whole grapheme at boundary in %j', (text, maxLen, expected) => {
+      expect(truncate(text, maxLen)).toBe(expected);
+      expect(truncate(text, maxLen).isWellFormed()).toBe(true);
+    });
+  });
+
   describe('formatTokens', () => {
     it('should return raw number for small values', () => {
       expect(formatTokens(0)).toBe('0');
