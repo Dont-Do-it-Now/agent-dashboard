@@ -3,7 +3,7 @@
  * @covers scripts/utils/transcript-parser.ts
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { mkdir, writeFile, appendFile, readFile, readdir, rm } from 'fs/promises';
+import { mkdir, writeFile, appendFile, readFile, readdir, rm, rename, utimes } from 'fs/promises';
 import path from 'path';
 import os from 'os';
 
@@ -1475,6 +1475,39 @@ describe('transcript-parser', () => {
 
       expect(transcript!.sessionOutputTokens).toBe(900);
       expect(transcript!.lastRequestId).toBe('msg_z');
+    });
+
+    it('invalidates persisted state after a same-size transcript replacement', async () => {
+      const before = user('2024-01-01T00:00:00.000Z') + '\n' + entry('msg_a', 100, '2024-01-01T00:00:02.000Z') + '\n';
+      const after = user('2024-01-01T00:00:00.000Z') + '\n' + entry('msg_z', 900, '2024-01-01T00:00:02.000Z') + '\n';
+      expect(Buffer.byteLength(after)).toBe(Buffer.byteLength(before));
+      await writeFile(TEST_FILE, before);
+      expect((await freshParse())!.sessionOutputTokens).toBe(100);
+      await writeFile(TEST_FILE + '.new', after);
+      await rename(TEST_FILE + '.new', TEST_FILE);
+      const transcript = await freshParse();
+      expect(transcript!.sessionOutputTokens).toBe(900);
+      expect(transcript!.lastRequestId).toBe('msg_z');
+    });
+
+    it('invalidates the in-process state when equal-length bytes were edited', async () => {
+      const prefix = user('2024-01-01T00:00:00.000Z') + '\n';
+      await writeFile(TEST_FILE, prefix + entry('msg_a', 100, '2024-01-01T00:00:02.000Z') + '\n');
+      const {parseTranscript} = await import('../utils/transcript-parser.js');
+      expect((await parseTranscript(TEST_FILE))!.sessionOutputTokens).toBe(100);
+      await writeFile(TEST_FILE, prefix + entry('msg_z', 900, '2024-01-01T00:00:02.000Z') + '\n');
+      await utimes(TEST_FILE, new Date(), new Date(Date.now() + 2000));
+      expect((await parseTranscript(TEST_FILE))!.sessionOutputTokens).toBe(900);
+    });
+
+    it('does not resume from a replaced inode even if its head matches and it grew', async () => {
+      const head = JSON.stringify({type:'user',timestamp:'2024-01-01T00:00:00.000Z',message:{content:'x'.repeat(2000)}}) + '\n';
+      await writeFile(TEST_FILE, head + entry('msg_a', 100, '2024-01-01T00:00:02.000Z') + '\n');
+      expect((await freshParse())!.sessionOutputTokens).toBe(100);
+      await writeFile(TEST_FILE + '.new', head + entry('msg_z', 900, '2024-01-01T00:00:02.000Z') + '\n' +
+        user('2024-01-01T00:00:10.000Z') + '\n' + entry('msg_b', 300, '2024-01-01T00:00:13.000Z') + '\n');
+      await rename(TEST_FILE + '.new', TEST_FILE);
+      expect((await freshParse())!.sessionOutputTokens).toBe(1200);
     });
 
     it('rebuilds when the file was truncated', async () => {

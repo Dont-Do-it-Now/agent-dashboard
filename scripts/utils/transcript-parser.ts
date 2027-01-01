@@ -13,6 +13,7 @@
  */
 
 import { open, readFile, stat } from 'fs/promises';
+import type { Stats } from 'fs';
 import { basename } from 'path';
 import type {
   TranscriptEntry,
@@ -42,6 +43,8 @@ interface TranscriptState {
    * never looks like a replacement.
    */
   head: string;
+  /** Identity from the existing stat call; same-size changes cannot be treated as unchanged. */
+  identity: FileIdentity;
   data: ParsedTranscript;
 }
 
@@ -51,6 +54,13 @@ interface TranscriptState {
  * is only a speed loss, never a correctness one: every path also resumes from its persisted state.
  */
 let cachedTranscript: TranscriptState | null = null;
+
+interface FileIdentity { size: number; dev: number; ino: number; mtimeMs: number; ctimeMs: number; }
+
+function fileIdentity(file: Stats): FileIdentity {
+  const { size, dev, ino, mtimeMs, ctimeMs } = file;
+  return { size, dev, ino, mtimeMs, ctimeMs };
+}
 
 /**
  * A subagent's own transcript (`<session>/subagents/agent-<id>.jsonl`): every record there is
@@ -598,7 +608,7 @@ function accountTokens(existing: ParsedTranscript, entry: TranscriptEntry, isMai
  * ParsedTranscript's initialized fields discards older state instead of resuming
  * from a shape the current code does not expect.
  */
-const STATE_SIGNATURE = `${VERSION}:${Object.keys(createParsedTranscript()).sort().join(',')}`;
+const STATE_SIGNATURE = `${VERSION}:file-identity-v2:${Object.keys(createParsedTranscript()).sort().join(',')}`;
 
 function stateCachePath(transcriptPath: string): string {
   return fileCachePath(`transcript-${hashToken(transcriptPath)}.json`);
@@ -696,12 +706,18 @@ async function readHead(filePath: string, parsedSize: number): Promise<string> {
   return hashToken((await readBytes(filePath, 0, Math.min(parsedSize, HEAD_BYTES))).toString('utf-8'));
 }
 
-/** Whether `state` still describes the file: not truncated, same leading bytes. */
-async function isResumable(state: TranscriptState, fileSize: number): Promise<boolean> {
-  if (state.size > fileSize) return false;
-  // Nothing parsed yet, or nothing new to read: skip the head read. A same-size
-  // replacement is not worth an extra read on every render.
-  if (state.size === 0 || state.size === fileSize) return true;
+/** Whether the incremental state still describes the observed file. */
+async function isResumable(state: TranscriptState, file: FileIdentity): Promise<boolean> {
+  const previous = state.identity;
+  if (!previous || previous.dev !== file.dev || previous.ino !== file.ino ||
+      state.size > file.size || previous.size > file.size) return false;
+  if (previous.size === file.size) {
+    // An unchanged file remains a stat-only cache hit. Equal-size in-place
+    // edits invalidate even when no additional bytes need to be read.
+    return previous.mtimeMs === file.mtimeMs && previous.ctimeMs === file.ctimeMs;
+  }
+  if (state.size === 0) return true;
+  // Normal appends still use the existing leading-byte check.
   return state.head === (await readHead(state.path, state.size));
 }
 
@@ -712,13 +728,14 @@ async function isResumable(state: TranscriptState, fileSize: number): Promise<bo
  */
 export async function parseTranscript(transcriptPath: string): Promise<ParsedTranscript | null> {
   try {
-    const fileSize = (await stat(transcriptPath)).size;
+    const identity = fileIdentity(await stat(transcriptPath));
+    const fileSize = identity.size;
 
     let state: TranscriptState | null =
       cachedTranscript?.path === transcriptPath ? cachedTranscript : await loadPersistedState(transcriptPath);
     // Truncated or replaced file: rebuild from scratch.
-    if (state && !(await isResumable(state, fileSize))) state = null;
-    if (!state) state = { path: transcriptPath, size: 0, head: hashToken(''), data: createParsedTranscript() };
+    if (state && !(await isResumable(state, identity))) state = null;
+    if (!state) state = { path: transcriptPath, size: 0, head: hashToken(''), identity, data: createParsedTranscript() };
 
     if (state.size < fileSize) {
       const { content, nextOffset } = await readCompleteLines(transcriptPath, state.size, fileSize);
@@ -727,10 +744,12 @@ export async function parseTranscript(transcriptPath: string): Promise<ParsedTra
         // The fingerprint only widens until HEAD_BYTES; past that it is fixed.
         if (state.size < HEAD_BYTES) state.head = await readHead(transcriptPath, nextOffset);
         state.size = nextOffset;
+        state.identity = identity;
         await persistState(state);
       }
     }
 
+    state.identity = identity;
     cachedTranscript = state;
     return state.data;
   } catch {

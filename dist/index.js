@@ -2240,6 +2240,10 @@ var sessionDurationWidget = {
 import { open as open3, readFile as readFile6, stat as stat6 } from "fs/promises";
 import { basename as basename2 } from "path";
 var cachedTranscript = null;
+function fileIdentity(file) {
+  const { size, dev, ino, mtimeMs, ctimeMs } = file;
+  return { size, dev, ino, mtimeMs, ctimeMs };
+}
 var SUBAGENT_TRANSCRIPT_RE = /[\\/]subagents[\\/]agent-[^\\/]+\.jsonl$/;
 var HEAD_BYTES = 1024;
 function createParsedTranscript() {
@@ -2627,7 +2631,7 @@ function accountTokens(existing, entry, isMain, t) {
     existing.sessionRequestMs += existing.lastRequestDurationMs;
   }
 }
-var STATE_SIGNATURE = `${VERSION}:${Object.keys(createParsedTranscript()).sort().join(",")}`;
+var STATE_SIGNATURE = `${VERSION}:file-identity-v2:${Object.keys(createParsedTranscript()).sort().join(",")}`;
 function stateCachePath(transcriptPath) {
   return fileCachePath(`transcript-${hashToken(transcriptPath)}.json`);
 }
@@ -2699,21 +2703,26 @@ function isCompleteJson(line) {
 async function readHead(filePath, parsedSize) {
   return hashToken((await readBytes(filePath, 0, Math.min(parsedSize, HEAD_BYTES))).toString("utf-8"));
 }
-async function isResumable(state, fileSize) {
-  if (state.size > fileSize)
+async function isResumable(state, file) {
+  const previous = state.identity;
+  if (!previous || previous.dev !== file.dev || previous.ino !== file.ino || state.size > file.size || previous.size > file.size)
     return false;
-  if (state.size === 0 || state.size === fileSize)
+  if (previous.size === file.size) {
+    return previous.mtimeMs === file.mtimeMs && previous.ctimeMs === file.ctimeMs;
+  }
+  if (state.size === 0)
     return true;
   return state.head === await readHead(state.path, state.size);
 }
 async function parseTranscript(transcriptPath) {
   try {
-    const fileSize = (await stat6(transcriptPath)).size;
+    const identity = fileIdentity(await stat6(transcriptPath));
+    const fileSize = identity.size;
     let state = cachedTranscript?.path === transcriptPath ? cachedTranscript : await loadPersistedState(transcriptPath);
-    if (state && !await isResumable(state, fileSize))
+    if (state && !await isResumable(state, identity))
       state = null;
     if (!state)
-      state = { path: transcriptPath, size: 0, head: hashToken(""), data: createParsedTranscript() };
+      state = { path: transcriptPath, size: 0, head: hashToken(""), identity, data: createParsedTranscript() };
     if (state.size < fileSize) {
       const { content, nextOffset } = await readCompleteLines(transcriptPath, state.size, fileSize);
       if (nextOffset > state.size) {
@@ -2721,9 +2730,11 @@ async function parseTranscript(transcriptPath) {
         if (state.size < HEAD_BYTES)
           state.head = await readHead(transcriptPath, nextOffset);
         state.size = nextOffset;
+        state.identity = identity;
         await persistState(state);
       }
     }
+    state.identity = identity;
     cachedTranscript = state;
     return state.data;
   } catch {
