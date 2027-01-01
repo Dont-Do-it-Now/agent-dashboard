@@ -55,7 +55,12 @@ describe('NODE_LOOKUP_SCRIPT', () => {
 
   // No shell that can answer (SHELL unset, PATH without bash/zsh): only the install-path globs run.
   function lookUp(): string | null {
-    return parseNodePath(execFileSync('/bin/sh', ['-c', NODE_LOOKUP_SCRIPT], {
+    // Keep the real shell fallback logic but redirect machine-wide candidates to
+    // the fixture. CI and developer hosts may already have Node in these paths.
+    const script = NODE_LOOKUP_SCRIPT
+      .replace('/opt/homebrew/bin/node', '"$HOME"/system-homebrew/bin/node')
+      .replace('/usr/local/bin/node', '"$HOME"/system-local/bin/node');
+    return parseNodePath(execFileSync('/bin/sh', ['-c', script], {
       env: { HOME: home!, PATH: '/nonexistent' },
       encoding: 'utf8',
     }));
@@ -72,6 +77,12 @@ describe('NODE_LOOKUP_SCRIPT', () => {
   it.skipIf(process.platform === 'win32')('exits non-zero when no node is found', () => {
     home = mkdtempSync(path.join(tmpdir(), 'node-lookup-'));
     expect(() => lookUp()).toThrow();
+  });
+
+  it.skipIf(process.platform === 'win32')('uses a machine-wide install when home paths are empty', () => {
+    home = mkdtempSync(path.join(tmpdir(), 'node-lookup-'));
+    const systemNode = fakeNode('system-local/bin/node');
+    expect(lookUp()).toBe(systemNode);
   });
 
   it.skipIf(process.platform === 'win32')('uses other install paths without nvm', () => {
