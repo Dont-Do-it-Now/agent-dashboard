@@ -2401,13 +2401,32 @@ function applyTaskNotification(existing, text, at) {
   task.endedAt = at;
 }
 var SLASH_COMMAND_TAG_RE = /<command-name>([^<]+)<\/command-name>/;
+function isRecord(value) {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
 function parseJsonlContent(content) {
   const entries = [];
   for (const line of content.split("\n")) {
     if (!line)
       continue;
     try {
-      entries.push(JSON.parse(line));
+      const raw = JSON.parse(line);
+      if (!isRecord(raw))
+        continue;
+      const entry = raw;
+      if (entry.type === "user" || entry.type === "assistant") {
+        if (entry.message != null && !isRecord(entry.message))
+          continue;
+        const content2 = entry.message?.content;
+        if (Array.isArray(content2)) {
+          if (content2.some((block) => !isRecord(block))) {
+            entry.message.content = content2.filter(isRecord);
+          }
+        } else if (content2 !== void 0 && typeof content2 !== "string") {
+          continue;
+        }
+      }
+      entries.push(entry);
     } catch {
     }
   }
@@ -2422,7 +2441,7 @@ function processEntries(entries, existing, sidechain = false) {
     if (!existing.sessionStartTime && entry.timestamp) {
       existing.sessionStartTime = new Date(entry.timestamp).getTime();
     }
-    if (entry.customTitle) {
+    if (typeof entry.customTitle === "string" && entry.customTitle) {
       existing.sessionName = entry.customTitle;
     }
     if (entry.type === "assistant" && Array.isArray(entry.message?.content)) {
@@ -2552,7 +2571,7 @@ function trackThread(existing, entry, at) {
     existing.lastEntryAt = at;
   if (entry.type === "assistant") {
     const model = entry.message?.model;
-    if (model && !model.startsWith("<"))
+    if (typeof model === "string" && model && !model.startsWith("<"))
       existing.lastModel = model;
     existing.lastStopReason = entry.message?.stop_reason ?? void 0;
     const turn2 = existing.turns.at(-1);

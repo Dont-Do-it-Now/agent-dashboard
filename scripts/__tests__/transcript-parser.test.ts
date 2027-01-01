@@ -110,6 +110,50 @@ describe('transcript-parser', () => {
       expect(result).not.toBeNull();
     });
 
+    it('preserves valid status across malformed structured JSONL records', async () => {
+      const lines = [
+        { type: 'user', timestamp: '2024-01-01T00:00:00Z', message: { content: 'first prompt' } },
+        null, 17, [],
+        { type: 'user', timestamp: '2024-01-01T00:00:01Z', message: { content: null } },
+        { type: 'assistant', timestamp: '2024-01-01T00:00:02Z', message: { model: 17, content: [
+          null, 10, { type: 'tool_use', id: 'synthetic-1', name: 'Read' },
+        ] } },
+        { type: 'user', timestamp: '2024-01-01T00:00:03Z', message: { content: [
+          null, { type: 'tool_result', tool_use_id: 'synthetic-1' },
+        ] } },
+        { type: 'user', timestamp: '2024-01-01T00:00:04Z', message: { content: [
+          null, 'not a block', { type: 'text', text: 'second prompt' },
+        ] }, customTitle: 'synthetic-title' },
+        { type: 'system', customTitle: [] },
+      ];
+      await writeFile(TEST_FILE, lines.map((line) => JSON.stringify(line)).join('\n') + '\n', 'utf8');
+      const { parseTranscript } = await import('../utils/transcript-parser.js');
+      const parsed = await parseTranscript(TEST_FILE);
+      expect(parsed?.turns.map((turn) => turn.prompt)).toEqual(['first prompt', 'second prompt']);
+      expect(parsed?.turnCount).toBe(2);
+      expect(parsed?.completedToolCount).toBe(1);
+      expect(parsed?.runningToolIds.size).toBe(0);
+      expect(parsed?.sessionName).toBe('synthetic-title');
+    });
+
+    it('advances incremental state once when an appended batch contains null JSON', async () => {
+      const first = { type: 'user', timestamp: '2024-01-01T00:00:00Z', message: { content: 'first prompt' } };
+      const second = { type: 'user', timestamp: '2024-01-01T00:00:01Z', message: { content: 'second prompt' } };
+      const third = { type: 'user', timestamp: '2024-01-01T00:00:02Z', message: { content: 'third prompt' } };
+      await writeFile(TEST_FILE, JSON.stringify(first) + '\n', 'utf8');
+      const { parseTranscript } = await import('../utils/transcript-parser.js');
+      expect((await parseTranscript(TEST_FILE))?.turnCount).toBe(1);
+      await appendFile(TEST_FILE, JSON.stringify(second) + '\nnull\n' + JSON.stringify(third) + '\n', 'utf8');
+      for (let n = 0; n < 2; n++) {
+        const parsed = await parseTranscript(TEST_FILE);
+        expect(parsed?.turnCount).toBe(3);
+        expect(parsed?.turns.map((turn) => turn.prompt)).toEqual(['first prompt', 'second prompt', 'third prompt']);
+      }
+      vi.resetModules();
+      const reloaded = await import('../utils/transcript-parser.js');
+      expect((await reloaded.parseTranscript(TEST_FILE))?.turnCount).toBe(3);
+    });
+
     it('should extract sessionName from customTitle field', async () => {
       await writeTranscript([
         { type: 'user', timestamp: '2024-01-01T00:00:00Z', message: { content: 'hello' }, customTitle: 'my-session' },

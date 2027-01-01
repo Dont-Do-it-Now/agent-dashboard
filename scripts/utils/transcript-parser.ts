@@ -233,6 +233,10 @@ function applyTaskNotification(existing: ParsedTranscript, text: string, at: num
  */
 const SLASH_COMMAND_TAG_RE = /<command-name>([^<]+)<\/command-name>/;
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
 /**
  * Parse JSONL content into transcript entries, skipping malformed lines
  */
@@ -241,7 +245,26 @@ function parseJsonlContent(content: string): TranscriptEntry[] {
   for (const line of content.split('\n')) {
     if (!line) continue;
     try {
-      entries.push(JSON.parse(line) as TranscriptEntry);
+      const raw: unknown = JSON.parse(line);
+      if (!isRecord(raw)) continue;
+      const entry = raw as unknown as TranscriptEntry;
+      // JSON validity alone does not guarantee a transcript record shape.
+      // Validate before mutating incremental state to avoid an exception
+      // midway through a batch and repeated accounting on the next render.
+      if (entry.type === 'user' || entry.type === 'assistant') {
+        if (entry.message != null && !isRecord(entry.message)) continue;
+        const content = entry.message?.content;
+        if (Array.isArray(content)) {
+          // Preserve valid tool/result/text siblings rather than losing a
+          // complete message because one block is malformed.
+          if (content.some((block) => !isRecord(block))) {
+            entry.message!.content = content.filter(isRecord);
+          }
+        } else if (content !== undefined && typeof content !== 'string') {
+          continue;
+        }
+      }
+      entries.push(entry);
     } catch {
       // Skip malformed lines
     }
@@ -270,7 +293,7 @@ function processEntries(
     }
 
     // Extract session name from /rename command
-    if (entry.customTitle) {
+    if (typeof entry.customTitle === 'string' && entry.customTitle) {
       existing.sessionName = entry.customTitle;
     }
 
@@ -436,7 +459,7 @@ function trackThread(existing: ParsedTranscript, entry: TranscriptEntry, at: num
 
   if (entry.type === 'assistant') {
     const model = entry.message?.model;
-    if (model && !model.startsWith('<')) existing.lastModel = model;
+    if (typeof model === 'string' && model && !model.startsWith('<')) existing.lastModel = model;
     existing.lastStopReason = entry.message?.stop_reason ?? undefined;
     const turn = existing.turns.at(-1);
     if (turn && Number.isFinite(at)) turn.lastAt = at;
