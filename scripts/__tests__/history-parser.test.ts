@@ -3,7 +3,7 @@
  * @covers scripts/utils/history-parser.ts
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { mkdir, writeFile, rm } from 'fs/promises';
+import { mkdir, writeFile, rm, rename, utimes } from 'fs/promises';
 import path from 'path';
 import os from 'os';
 
@@ -129,6 +129,26 @@ describe('history-parser', () => {
       expect(result?.text).toBe('[Pasted text #1 +3 lines]');
     });
 
+    it('invalidates cached prompts when a file is replaced at equal size', async () => {
+      const entry = (display: string) => JSON.stringify({ sessionId: 'sess-1', display, timestamp: '2024-01-01T10:00:00Z' });
+      await writeFile(HISTORY_FILE, entry('Old prompt'));
+      const { getLastUserPrompt } = await import('../utils/history-parser.js');
+      expect((await getLastUserPrompt('sess-1'))?.text).toBe('Old prompt');
+      await writeFile(HISTORY_FILE + '.new', entry('New prompt'));
+      await rename(HISTORY_FILE + '.new', HISTORY_FILE);
+      expect((await getLastUserPrompt('sess-1'))?.text).toBe('New prompt');
+    });
+
+    it('invalidates cached prompts on an equal-size in-place edit', async () => {
+      const entry = (display: string) => JSON.stringify({ sessionId: 'sess-1', display, timestamp: '2024-01-01T10:00:00Z' });
+      await writeFile(HISTORY_FILE, entry('Old prompt'));
+      const { getLastUserPrompt } = await import('../utils/history-parser.js');
+      expect((await getLastUserPrompt('sess-1'))?.text).toBe('Old prompt');
+      await writeFile(HISTORY_FILE, entry('New prompt'));
+      await utimes(HISTORY_FILE, new Date(), new Date(Date.now() + 1000));
+      expect((await getLastUserPrompt('sess-1'))?.text).toBe('New prompt');
+    });
+
     it('should use cached result when file size unchanged', async () => {
       await writeFile(HISTORY_FILE, JSON.stringify({
         sessionId: 'sess-1', display: 'Cached prompt', timestamp: '2024-01-01T10:00:00Z',
@@ -150,6 +170,21 @@ describe('history-parser', () => {
   describe('CLAUDE_CONFIG_DIR (multi-account)', () => {
     const ALT_CLAUDE_DIR = path.join(TEST_DIR, '.claude-max');
     const ALT_HISTORY_FILE = path.join(ALT_CLAUDE_DIR, 'history.jsonl');
+
+    it('does not cache concurrent results under the other account', async () => {
+      await mkdir(ALT_CLAUDE_DIR, { recursive: true });
+      await writeFile(HISTORY_FILE, JSON.stringify({ sessionId: 'sess-a', display: 'Account A', timestamp: '2024-01-01T10:00:00Z' }));
+      await writeFile(ALT_HISTORY_FILE, JSON.stringify({ sessionId: 'sess-b', display: 'Account B', timestamp: '2024-01-01T10:00:00Z' }));
+      const { getLastUserPrompt } = await import('../utils/history-parser.js');
+      const first = getLastUserPrompt('sess-a');
+      process.env.CLAUDE_CONFIG_DIR = ALT_CLAUDE_DIR;
+      const second = getLastUserPrompt('sess-b');
+      expect((await first)?.text).toBe('Account A');
+      expect((await second)?.text).toBe('Account B');
+      expect(await getLastUserPrompt('sess-a')).toBeNull();
+      delete process.env.CLAUDE_CONFIG_DIR;
+      expect(await getLastUserPrompt('sess-b')).toBeNull();
+    });
 
     it('should not serve one account\'s cached prompt for the other when file sizes collide', async () => {
       await mkdir(ALT_CLAUDE_DIR, { recursive: true });

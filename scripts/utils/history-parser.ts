@@ -3,7 +3,7 @@
  * Unlike transcript.jsonl, history.jsonl only contains actual user input
  * via the `display` field, excluding skill/command expansions.
  *
- * Uses size-based caching: only re-reads when file has grown.
+ * Caches results by path and file identity, invalidating on edits or replacement.
  * @handbook 3.3-widget-data-sources
  * @tested scripts/__tests__/history-parser.test.ts
  */
@@ -35,6 +35,10 @@ let historyCache: {
    * and file size alone can collide across directories */
   path: string;
   fileSize: number;
+  mtimeMs: number;
+  ctimeMs: number;
+  ino: number;
+  dev: number;
   /** Cached results keyed by sessionId */
   results: Map<string, LastPromptData | null>;
 } | null = null;
@@ -42,7 +46,7 @@ let historyCache: {
 /**
  * Get the last user prompt from the config dir's history.jsonl.
  * Tail-reads the last 16KB and reverse-scans for the current session's
- * most recent entry. Results are cached until file size changes.
+ * most recent entry. Results are cached while the file identity is unchanged.
  */
 export async function getLastUserPrompt(
   sessionId: string
@@ -51,19 +55,29 @@ export async function getLastUserPrompt(
     const historyPath = join(getClaudeConfigDir(), 'history.jsonl');
     const fileStat = await stat(historyPath);
 
-    // Return cached result if it is the same file at the same size
+    // Invalidate on equal-size edits and replacements as well as appends.
     if (
       historyCache &&
       historyCache.path === historyPath &&
-      historyCache.fileSize === fileStat.size
+      historyCache.fileSize === fileStat.size &&
+      historyCache.mtimeMs === fileStat.mtimeMs &&
+      historyCache.ctimeMs === fileStat.ctimeMs &&
+      historyCache.ino === fileStat.ino &&
+      historyCache.dev === fileStat.dev
     ) {
       const cached = historyCache.results.get(sessionId);
       if (cached !== undefined) return cached;
     } else {
       // File changed or config dir switched — invalidate all cached results
-      historyCache = { path: historyPath, fileSize: fileStat.size, results: new Map() };
+      historyCache = {
+        path: historyPath, fileSize: fileStat.size, mtimeMs: fileStat.mtimeMs,
+        ctimeMs: fileStat.ctimeMs, ino: fileStat.ino, dev: fileStat.dev, results: new Map(),
+      };
     }
 
+    // Bind this invocation to its own cache generation before awaiting I/O.
+    // A concurrent call for another config directory must never receive its results.
+    const cache = historyCache;
     const size = Math.min(CHUNK, fileStat.size);
     const fd = await open(historyPath, 'r');
     try {
@@ -86,7 +100,7 @@ export async function getLastUserPrompt(
               text: text.replace(/\s+/g, ' ').trim(),
               timestamp: entry.timestamp,
             };
-            historyCache.results.set(sessionId, result);
+            cache.results.set(sessionId, result);
             return result;
           }
         } catch { /* skip malformed lines */ }
@@ -96,7 +110,7 @@ export async function getLastUserPrompt(
     }
 
     // Not found for this session
-    historyCache.results.set(sessionId, null);
+    cache.results.set(sessionId, null);
   } catch { /* file not found or read error */ }
 
   return null;

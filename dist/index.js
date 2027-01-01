@@ -4914,13 +4914,22 @@ async function getLastUserPrompt(sessionId) {
   try {
     const historyPath = join7(getClaudeConfigDir(), "history.jsonl");
     const fileStat = await stat10(historyPath);
-    if (historyCache && historyCache.path === historyPath && historyCache.fileSize === fileStat.size) {
+    if (historyCache && historyCache.path === historyPath && historyCache.fileSize === fileStat.size && historyCache.mtimeMs === fileStat.mtimeMs && historyCache.ctimeMs === fileStat.ctimeMs && historyCache.ino === fileStat.ino && historyCache.dev === fileStat.dev) {
       const cached = historyCache.results.get(sessionId);
       if (cached !== void 0)
         return cached;
     } else {
-      historyCache = { path: historyPath, fileSize: fileStat.size, results: /* @__PURE__ */ new Map() };
+      historyCache = {
+        path: historyPath,
+        fileSize: fileStat.size,
+        mtimeMs: fileStat.mtimeMs,
+        ctimeMs: fileStat.ctimeMs,
+        ino: fileStat.ino,
+        dev: fileStat.dev,
+        results: /* @__PURE__ */ new Map()
+      };
     }
+    const cache = historyCache;
     const size = Math.min(CHUNK, fileStat.size);
     const fd = await open4(historyPath, "r");
     try {
@@ -4938,7 +4947,7 @@ async function getLastUserPrompt(sessionId) {
               text: text.replace(/\s+/g, " ").trim(),
               timestamp: entry.timestamp
             };
-            historyCache.results.set(sessionId, result);
+            cache.results.set(sessionId, result);
             return result;
           }
         } catch {
@@ -4947,7 +4956,7 @@ async function getLastUserPrompt(sessionId) {
     } finally {
       await fd.close();
     }
-    historyCache.results.set(sessionId, null);
+    cache.results.set(sessionId, null);
   } catch {
   }
   return null;
