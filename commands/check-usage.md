@@ -1,5 +1,5 @@
 ---
-description: Check all AI CLI (Claude, Codex, Gemini, Antigravity, z.ai) usage limits and get recommendations
+description: Check all or one AI CLI (Claude, Codex, Gemini, Antigravity, z.ai) usage limits
 allowed-tools: Bash
 ---
 
@@ -19,6 +19,9 @@ Display usage limits for all AI CLIs (Claude, Codex, Gemini, Antigravity, z.ai) 
 # Specify language (en or ko)
 /agent-dashboard:check-usage --lang ko
 /agent-dashboard:check-usage --lang en
+
+# Inspect a single provider; others are not checked
+/agent-dashboard:check-usage --provider codex --json
 ```
 
 ## Output
@@ -30,7 +33,11 @@ Shows usage for each installed CLI:
 - **Antigravity**: Weekly quota per model family — Gemini vs Claude+GPT (if installed)
 - **z.ai**: Token and MCP usage with model info (if configured)
 
-At the bottom, recommends the CLI with the lowest current usage.
+Without `--provider`, the report recommends the CLI with the lowest current usage.
+With `--provider claude|codex|gemini|antigravity|zai` (alias `z.ai`), only the
+specified provider is checked and there is no cross-provider recommendation.
+A selected unavailable provider is shown explicitly. Unselected provider fields
+and `recommendation` are null in JSON output.
 
 ## Tasks
 
@@ -68,12 +75,12 @@ console.log(path.join(cacheRoot, versions[versions.length - 1], "dist/check-usag
 This will:
 1. Find the latest plugin version dynamically
 2. Run the check-usage script
-3. Display usage for all CLIs
-4. Show recommendation
+3. Display usage for all CLIs, or only the requested provider
+4. Show a recommendation only in all-provider mode
 
 ### 2. Interpret results
 
 If the user wants more details or asks follow-up questions:
 - Explain what each metric means
 - Suggest when to switch CLIs based on usage
-- Note that Codex/Gemini/Antigravity sections only appear if those CLIs are installed
+- In all-provider mode, note that Codex/Gemini/Antigravity sections only appear if those CLIs are installed

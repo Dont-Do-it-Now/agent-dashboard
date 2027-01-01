@@ -419,7 +419,15 @@ Check usage limits for all AI CLIs (Claude, Codex, Gemini, Antigravity, z.ai) at
 /agent-dashboard:check-usage              # Interactive output with colors
 /agent-dashboard:check-usage --json       # JSON output for scripting
 /agent-dashboard:check-usage --lang ko    # Specify language
+/agent-dashboard:check-usage --provider codex --json  # Check only Codex
 ```
+
+To inspect one provider, pass `--provider claude|codex|gemini|antigravity|zai`
+(`z.ai` is also accepted). The command will only probe that provider's credentials
+and fetch its usage; it will not compare providers. In JSON mode, unselected
+provider fields and `recommendation` are `null`. A selected but unconfigured
+provider is shown explicitly, rather than being omitted. Run without
+`--provider` to compare all providers as before.
 
 ![check-usage](images/check-usage.png)
 
@@ -435,6 +443,7 @@ After setup:
 ```bash
 check-ai          # Pretty output
 check-ai --json   # JSON output for scripting
+check-ai --provider claude   # One provider
 ```
 
 ### `/agent-dashboard:update`

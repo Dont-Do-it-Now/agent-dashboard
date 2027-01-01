@@ -1102,7 +1102,8 @@ var en_default = {
     used: "used",
     notInstalled: "not installed",
     errorFetching: "Error fetching data",
-    noData: "No usage data available"
+    noData: "No usage data available",
+    focused: "Run without --provider to compare all providers"
   },
   paneViews: {
     turns: "Turns",
@@ -1211,7 +1212,8 @@ var ko_default = {
     used: "\uC0AC\uC6A9",
     notInstalled: "\uC124\uCE58\uB418\uC9C0 \uC54A\uC74C",
     errorFetching: "\uB370\uC774\uD130 \uAC00\uC838\uC624\uAE30 \uC624\uB958",
-    noData: "\uC0AC\uC6A9\uB7C9 \uB370\uC774\uD130 \uC5C6\uC74C"
+    noData: "\uC0AC\uC6A9\uB7C9 \uB370\uC774\uD130 \uC5C6\uC74C",
+    focused: "\uC804\uCCB4 \uACF5\uAE09\uC790 \uBE44\uAD50\uB294 --provider \uC5C6\uC774 \uC2E4\uD589\uD558\uC138\uC694"
   },
   paneViews: {
     turns: "\uD134",

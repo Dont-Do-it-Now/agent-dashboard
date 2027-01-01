@@ -2045,7 +2045,8 @@ var en_default = {
     used: "used",
     notInstalled: "not installed",
     errorFetching: "Error fetching data",
-    noData: "No usage data available"
+    noData: "No usage data available",
+    focused: "Run without --provider to compare all providers"
   },
   paneViews: {
     turns: "Turns",
@@ -2154,7 +2155,8 @@ var ko_default = {
     used: "\uC0AC\uC6A9",
     notInstalled: "\uC124\uCE58\uB418\uC9C0 \uC54A\uC74C",
     errorFetching: "\uB370\uC774\uD130 \uAC00\uC838\uC624\uAE30 \uC624\uB958",
-    noData: "\uC0AC\uC6A9\uB7C9 \uB370\uC774\uD130 \uC5C6\uC74C"
+    noData: "\uC0AC\uC6A9\uB7C9 \uB370\uC774\uD130 \uC5C6\uC74C",
+    focused: "\uC804\uCCB4 \uACF5\uAE09\uC790 \uBE44\uAD50\uB294 --provider \uC5C6\uC774 \uC2E4\uD589\uD558\uC138\uC694"
   },
   paneViews: {
     turns: "\uD134",
@@ -2536,22 +2538,51 @@ function parseLangArg(args) {
   }
   return null;
 }
+function parseProviderArg(args) {
+  let provider = null;
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (arg !== "--provider" && !arg.startsWith("--provider="))
+      continue;
+    if (provider !== null)
+      throw new Error("--provider may only be specified once");
+    const raw = arg === "--provider" ? args[++i] : arg.slice("--provider=".length);
+    const name = raw?.toLowerCase();
+    switch (name) {
+      case "claude":
+      case "codex":
+      case "gemini":
+      case "antigravity":
+      case "zai":
+        provider = name;
+        break;
+      case "z.ai":
+        provider = "zai";
+        break;
+      default:
+        throw new Error("--provider requires one of: claude, codex, gemini, antigravity, zai (z.ai)");
+    }
+  }
+  return provider;
+}
 async function main() {
   const args = process.argv.slice(2);
   const isJsonMode = args.includes("--json");
   const lang = parseLangArg(args) ?? detectSystemLanguage();
   const t = getTranslationsByLang(lang);
-  const zaiInstalled = isZaiInstalled();
+  const selectedProvider = parseProviderArg(args);
+  const includesProvider = (provider) => selectedProvider === null || selectedProvider === provider;
+  const zaiInstalled = includesProvider("zai") && isZaiInstalled();
   const [
     claudeLimits,
     codexInstalled,
     geminiInstalled,
     antigravityInstalled
   ] = await Promise.all([
-    fetchUsageLimits(CHECK_USAGE_TTL_SECONDS),
-    isCodexInstalled(),
-    isGeminiInstalled(),
-    isAntigravityInstalled()
+    includesProvider("claude") ? fetchUsageLimits(CHECK_USAGE_TTL_SECONDS) : Promise.resolve(null),
+    includesProvider("codex") ? isCodexInstalled() : Promise.resolve(false),
+    includesProvider("gemini") ? isGeminiInstalled() : Promise.resolve(false),
+    includesProvider("antigravity") ? isAntigravityInstalled() : Promise.resolve(false)
   ]);
   const [codexLimits, geminiLimits, antigravityLimits, zaiLimits] = await Promise.all([
     codexInstalled ? fetchCodexUsage(CHECK_USAGE_TTL_SECONDS) : Promise.resolve(null),
@@ -2565,7 +2596,7 @@ async function main() {
   const geminiUsage = parseGeminiUsage(geminiData, geminiActive);
   const antigravityUsage = parseAntigravityUsage(antigravityLimits, antigravityInstalled);
   const zaiUsage = parseZaiUsage(zaiLimits, zaiInstalled);
-  const recommendation = calculateRecommendation(
+  const recommendation = selectedProvider !== null ? { name: null, reason: t.checkUsage.focused } : calculateRecommendation(
     [
       isZaiProvider() ? null : claudeUsage,
       codexInstalled ? codexUsage : null,
@@ -2575,13 +2606,18 @@ async function main() {
     ],
     t
   );
+  const showClaude = includesProvider("claude");
+  const showCodex = codexInstalled || selectedProvider === "codex";
+  const showGemini = geminiActive || selectedProvider === "gemini";
+  const showAntigravity = antigravityInstalled || selectedProvider === "antigravity";
+  const showZai = zaiInstalled || selectedProvider === "zai";
   if (isJsonMode) {
     const output = {
-      claude: claudeUsage,
-      codex: codexInstalled ? codexUsage : null,
-      gemini: geminiActive ? geminiUsage : null,
-      antigravity: antigravityInstalled ? antigravityUsage : null,
-      zai: zaiInstalled ? zaiUsage : null,
+      claude: showClaude ? claudeUsage : null,
+      codex: showCodex ? codexUsage : null,
+      gemini: showGemini ? geminiUsage : null,
+      antigravity: showAntigravity ? antigravityUsage : null,
+      zai: showZai ? zaiUsage : null,
       recommendation: recommendation.name,
       recommendationReason: recommendation.reason
     };
@@ -2593,36 +2629,38 @@ async function main() {
   outputLines.push(renderTitle(t.checkUsage.title));
   outputLines.push(colorize(renderLine(), COLORS.gray));
   outputLines.push("");
-  const claudeLines = renderGenericSection("Claude", claudeUsage, t, (parts) => {
-    if (claudeUsage.plan)
-      parts.push(`Plan: ${colorize(claudeUsage.plan, COLORS.pastelGray)}`);
-  });
-  if (claudeLines.length > 0) {
-    outputLines.push(...claudeLines);
-    outputLines.push("");
+  if (showClaude) {
+    const claudeLines = renderGenericSection("Claude", claudeUsage, t, (parts) => {
+      if (claudeUsage.plan)
+        parts.push(`Plan: ${colorize(claudeUsage.plan, COLORS.pastelGray)}`);
+    });
+    if (claudeLines.length > 0) {
+      outputLines.push(...claudeLines);
+      outputLines.push("");
+    }
   }
-  if (codexInstalled) {
+  if (showCodex) {
     const codexLines = renderCodexSection(codexUsage, codexLimits, t);
     if (codexLines.length > 0) {
       outputLines.push(...codexLines);
       outputLines.push("");
     }
   }
-  if (geminiActive) {
+  if (showGemini) {
     const geminiLines = renderGeminiSection(geminiUsage, geminiData, t);
     if (geminiLines.length > 0) {
       outputLines.push(...geminiLines);
       outputLines.push("");
     }
   }
-  if (antigravityInstalled) {
+  if (showAntigravity) {
     const antigravityLines = renderAntigravitySection(antigravityUsage, antigravityLimits, t);
     if (antigravityLines.length > 0) {
       outputLines.push(...antigravityLines);
       outputLines.push("");
     }
   }
-  if (zaiInstalled) {
+  if (showZai) {
     const zaiLines = renderGenericSection("z.ai", zaiUsage, t, (parts) => {
       if (zaiUsage.model)
         parts.push(`Model: ${colorize(zaiUsage.model, COLORS.pastelGray)}`);

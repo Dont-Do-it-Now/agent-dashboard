@@ -55,7 +55,8 @@
     "used": "사용",
     "notInstalled": "설치되지 않음",
     "errorFetching": "데이터 가져오기 오류",
-    "noData": "사용량 데이터 없음"
+    "noData": "사용량 데이터 없음",
+    "focused": "전체 공급자 비교는 --provider 없이 실행하세요"
   },
   "paneViews": {
     "turns": "턴",

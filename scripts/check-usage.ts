@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 /**
  * CLI Usage Dashboard
- * Displays usage limits for all AI CLIs (Claude, Codex, Gemini, z.ai)
- * and recommends the one with the most available capacity.
+ * Displays usage limits for all AI CLIs (Claude, Codex, Gemini, Antigravity, z.ai)
+ * or one selected provider. Recommendations compare the available providers.
  * @handbook 7.1-common-api-pattern
  * @tested scripts/__tests__/check-usage.test.ts
  */
@@ -516,26 +516,58 @@ function parseLangArg(args: string[]): 'en' | 'ko' | null {
   return null;
 }
 
+type UsageProvider = 'claude' | 'codex' | 'gemini' | 'antigravity' | 'zai';
+
+/** A malformed provider option must never fall back to querying every account. */
+function parseProviderArg(args: string[]): UsageProvider | null {
+  let provider: UsageProvider | null = null;
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (arg !== '--provider' && !arg.startsWith('--provider=')) continue;
+    if (provider !== null) throw new Error('--provider may only be specified once');
+    const raw = arg === '--provider' ? args[++i] : arg.slice('--provider='.length);
+    const name = raw?.toLowerCase();
+    switch (name) {
+      case 'claude':
+      case 'codex':
+      case 'gemini':
+      case 'antigravity':
+      case 'zai':
+        provider = name;
+        break;
+      case 'z.ai':
+        provider = 'zai';
+        break;
+      default:
+        throw new Error('--provider requires one of: claude, codex, gemini, antigravity, zai (z.ai)');
+    }
+  }
+  return provider;
+}
+
 async function main(): Promise<void> {
   const args = process.argv.slice(2);
   const isJsonMode = args.includes('--json');
   const lang = parseLangArg(args) ?? detectSystemLanguage();
   const t = getTranslationsByLang(lang);
+  const selectedProvider = parseProviderArg(args);
+  const includesProvider = (provider: UsageProvider): boolean =>
+    selectedProvider === null || selectedProvider === provider;
 
-  // Check installation status
-  const zaiInstalled = isZaiInstalled();
+  // Do not even probe other providers' credential files in focused mode.
+  const zaiInstalled = includesProvider('zai') && isZaiInstalled();
 
-  // Fetch all usage data in parallel
+  // Fetch selected usage data and installation checks in parallel
   const [
     claudeLimits,
     codexInstalled,
     geminiInstalled,
     antigravityInstalled,
   ] = await Promise.all([
-    fetchUsageLimits(CHECK_USAGE_TTL_SECONDS),
-    isCodexInstalled(),
-    isGeminiInstalled(),
-    isAntigravityInstalled(),
+    includesProvider('claude') ? fetchUsageLimits(CHECK_USAGE_TTL_SECONDS) : Promise.resolve(null),
+    includesProvider('codex') ? isCodexInstalled() : Promise.resolve(false),
+    includesProvider('gemini') ? isGeminiInstalled() : Promise.resolve(false),
+    includesProvider('antigravity') ? isAntigravityInstalled() : Promise.resolve(false),
   ]);
 
   // Fetch Codex, Gemini, and z.ai only if installed
@@ -554,27 +586,38 @@ async function main(): Promise<void> {
   const antigravityUsage = parseAntigravityUsage(antigravityLimits, antigravityInstalled);
   const zaiUsage = parseZaiUsage(zaiLimits, zaiInstalled);
 
-  // Calculate recommendation
-  // z.ai provider replaces the Anthropic quota system, so Claude is excluded there
-  const recommendation = calculateRecommendation(
-    [
-      isZaiProvider() ? null : claudeUsage,
-      codexInstalled ? codexUsage : null,
-      geminiActive ? geminiUsage : null,
-      antigravityInstalled ? antigravityUsage : null,
-      zaiInstalled ? zaiUsage : null,
-    ],
-    t
-  );
+  // In focused mode no comparison has been made. Do not claim a selected
+  // provider is the best simply because the other providers were not queried.
+  // z.ai provider replaces the Anthropic quota system in the default comparison.
+  const recommendation = selectedProvider !== null
+    ? { name: null, reason: t.checkUsage.focused }
+    : calculateRecommendation(
+        [
+          isZaiProvider() ? null : claudeUsage,
+          codexInstalled ? codexUsage : null,
+          geminiActive ? geminiUsage : null,
+          antigravityInstalled ? antigravityUsage : null,
+          zaiInstalled ? zaiUsage : null,
+        ],
+        t
+      );
+
+  // Show an explicitly requested but unconfigured/retired provider instead of
+  // silently omitting it. Default all-provider output remains unchanged.
+  const showClaude = includesProvider('claude');
+  const showCodex = codexInstalled || selectedProvider === 'codex';
+  const showGemini = geminiActive || selectedProvider === 'gemini';
+  const showAntigravity = antigravityInstalled || selectedProvider === 'antigravity';
+  const showZai = zaiInstalled || selectedProvider === 'zai';
 
   // JSON output mode
   if (isJsonMode) {
     const output: CheckUsageOutput = {
-      claude: claudeUsage,
-      codex: codexInstalled ? codexUsage : null,
-      gemini: geminiActive ? geminiUsage : null,
-      antigravity: antigravityInstalled ? antigravityUsage : null,
-      zai: zaiInstalled ? zaiUsage : null,
+      claude: showClaude ? claudeUsage : null,
+      codex: showCodex ? codexUsage : null,
+      gemini: showGemini ? geminiUsage : null,
+      antigravity: showAntigravity ? antigravityUsage : null,
+      zai: showZai ? zaiUsage : null,
       recommendation: recommendation.name,
       recommendationReason: recommendation.reason,
     };
@@ -591,17 +634,19 @@ async function main(): Promise<void> {
   outputLines.push(colorize(renderLine(), COLORS.gray));
   outputLines.push('');
 
-  // Claude section (always available)
-  const claudeLines = renderGenericSection('Claude', claudeUsage, t, (parts) => {
-    if (claudeUsage.plan) parts.push(`Plan: ${colorize(claudeUsage.plan, COLORS.pastelGray)}`);
-  });
-  if (claudeLines.length > 0) {
-    outputLines.push(...claudeLines);
-    outputLines.push('');
+  // Claude section
+  if (showClaude) {
+    const claudeLines = renderGenericSection('Claude', claudeUsage, t, (parts) => {
+      if (claudeUsage.plan) parts.push(`Plan: ${colorize(claudeUsage.plan, COLORS.pastelGray)}`);
+    });
+    if (claudeLines.length > 0) {
+      outputLines.push(...claudeLines);
+      outputLines.push('');
+    }
   }
 
   // Codex section (use special renderer for timestamp handling)
-  if (codexInstalled) {
+  if (showCodex) {
     const codexLines = renderCodexSection(codexUsage, codexLimits, t);
     if (codexLines.length > 0) {
       outputLines.push(...codexLines);
@@ -610,7 +655,7 @@ async function main(): Promise<void> {
   }
 
   // Gemini section
-  if (geminiActive) {
+  if (showGemini) {
     const geminiLines = renderGeminiSection(geminiUsage, geminiData, t);
     if (geminiLines.length > 0) {
       outputLines.push(...geminiLines);
@@ -619,7 +664,7 @@ async function main(): Promise<void> {
   }
 
   // Antigravity section
-  if (antigravityInstalled) {
+  if (showAntigravity) {
     const antigravityLines = renderAntigravitySection(antigravityUsage, antigravityLimits, t);
     if (antigravityLines.length > 0) {
       outputLines.push(...antigravityLines);
@@ -628,7 +673,7 @@ async function main(): Promise<void> {
   }
 
   // z.ai section
-  if (zaiInstalled) {
+  if (showZai) {
     const zaiLines = renderGenericSection('z.ai', zaiUsage, t, (parts) => {
       if (zaiUsage.model) parts.push(`Model: ${colorize(zaiUsage.model, COLORS.pastelGray)}`);
     });

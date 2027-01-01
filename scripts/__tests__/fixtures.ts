@@ -45,6 +45,7 @@ export const MOCK_TRANSLATIONS: Translations = {
     notInstalled: 'not installed',
     errorFetching: 'Error fetching data',
     noData: 'No usage data available',
+    focused: 'Run without --provider to compare all providers',
   },
   paneViews: {
     turns: 'Turns',

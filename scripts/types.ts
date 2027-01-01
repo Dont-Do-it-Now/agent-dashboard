@@ -464,6 +464,7 @@ export interface Translations {
     notInstalled: string;
     errorFetching: string;
     noData: string;
+    focused: string;
   };
   /** Pane view headers and empty states (scripts/views/) */
   paneViews: {
@@ -1244,7 +1245,7 @@ export interface CLIUsageInfo {
  * Output structure for check-usage command
  */
 export interface CheckUsageOutput {
-  claude: CLIUsageInfo;
+  claude: CLIUsageInfo | null;
   codex: CLIUsageInfo | null;
   gemini: CLIUsageInfo | null;
   antigravity: CLIUsageInfo | null;
