@@ -29,8 +29,11 @@ export const depletionTimeWidget: Widget<DepletionTimeData> = {
   name: 'Depletion Time',
 
   async getData(ctx: WidgetContext): Promise<DepletionTimeData | null> {
-    const utilization = ctx.rateLimits?.five_hour?.utilization;
-    if (!utilization || utilization < 1) return null;
+    const limit = ctx.rateLimits?.five_hour;
+    const utilization = limit?.utilization;
+    if (!utilization || utilization < 1 || utilization > 100) return null;
+    const resetAt = limit?.resets_at ? Date.parse(limit.resets_at) : NaN;
+    if (!Number.isFinite(resetAt) || resetAt <= Date.now()) return null;
 
     const elapsedMinutes = await getSessionElapsedMinutes(ctx, 0);
     if (elapsedMinutes === null || elapsedMinutes === 0) return null;
@@ -48,6 +51,9 @@ export const depletionTimeWidget: Widget<DepletionTimeData> = {
     // Guard against invalid values
     if (!Number.isFinite(minutesToLimit) || minutesToLimit < 0) return null;
     if (minutesToLimit > MAX_DISPLAY_MINUTES) return null;
+    // Utilization resets before this estimate could happen. Do not display
+    // a misleading time-to-limit when the current window will end first.
+    if (minutesToLimit * 60_000 >= resetAt - Date.now()) return null;
 
     return {
       minutesToLimit: Math.round(minutesToLimit),

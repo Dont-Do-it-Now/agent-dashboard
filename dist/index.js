@@ -3024,8 +3024,12 @@ var depletionTimeWidget = {
   id: "depletionTime",
   name: "Depletion Time",
   async getData(ctx) {
-    const utilization = ctx.rateLimits?.five_hour?.utilization;
-    if (!utilization || utilization < 1)
+    const limit = ctx.rateLimits?.five_hour;
+    const utilization = limit?.utilization;
+    if (!utilization || utilization < 1 || utilization > 100)
+      return null;
+    const resetAt = limit?.resets_at ? Date.parse(limit.resets_at) : NaN;
+    if (!Number.isFinite(resetAt) || resetAt <= Date.now())
       return null;
     const elapsedMinutes = await getSessionElapsedMinutes(ctx, 0);
     if (elapsedMinutes === null || elapsedMinutes === 0)
@@ -3037,6 +3041,8 @@ var depletionTimeWidget = {
     if (!Number.isFinite(minutesToLimit) || minutesToLimit < 0)
       return null;
     if (minutesToLimit > MAX_DISPLAY_MINUTES)
+      return null;
+    if (minutesToLimit * 6e4 >= resetAt - Date.now())
       return null;
     return {
       minutesToLimit: Math.round(minutesToLimit),

@@ -1344,6 +1344,27 @@ describe('widgets', () => {
       expect(data).toBeNull();
     });
 
+    it.each([
+      ['reset sooner than projected depletion', 50, 10, null],
+      ['reset later than projected depletion', 50, 120, 60],
+      ['reset exactly at projected depletion', 50, 60, null],
+      ['expired reset', 50, -1, null],
+      ['unknown reset', 50, null, null],
+      ['invalid reset timestamp', 50, 'invalid', null],
+      ['exhausted limit before reset', 100, 120, 0],
+    ] as const)('handles %s', async (_name, utilization, reset, expected) => {
+      const now = Date.parse('2026-01-01T00:00:00Z');
+      vi.spyOn(Date, 'now').mockReturnValue(now);
+      const ctx = createContext({ cost: { ...MOCK_STDIN.cost, total_duration_ms: 3_600_000 } });
+      ctx.rateLimits = {
+        five_hour: { utilization, resets_at: typeof reset === 'number' ? new Date(now + reset * 60_000).toISOString() : reset },
+        seven_day: null,
+        seven_day_sonnet: null,
+      };
+      const data = await depletionTimeWidget.getData(ctx);
+      expect(data).toEqual(expected === null ? null : { minutesToLimit: expected, limitType: '5h' });
+    });
+
     it('should render depletion time estimate', () => {
       const ctx = createContext();
       const data = { minutesToLimit: 120, limitType: '5h' as const };
