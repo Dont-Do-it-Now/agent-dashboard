@@ -523,7 +523,7 @@ Notes:
 
 - The variable must be a single directory path, and must be exported to the session.
 - On macOS the OAuth token comes from the Keychain, which holds one entry for all accounts — `CLAUDE_CONFIG_DIR` separates `settings.json` and `history.jsonl` reads, but rate-limit API calls use whichever OAuth token the Keychain holds.
-- `/agent-dashboard:setup` and `/agent-dashboard:update` register the status line into the session's config dir (`$CLAUDE_CONFIG_DIR` if set, `~/.claude` otherwise) — run them once per account. The dashboard's own display config `~/.claude/agent-dashboard.local.json` is intentionally shared across accounts.
+- `/agent-dashboard:setup` registers the status line into the session's config dir (`$CLAUDE_CONFIG_DIR` if set, `~/.claude` otherwise) — run setup once per account. The update command uses each host's plugin manager; the persistent shim and SessionStart hook pick up the newest installed build without rewriting settings from the update command. The dashboard's own display config `~/.claude/agent-dashboard.local.json` is intentionally shared across accounts.
 
 </details>
 

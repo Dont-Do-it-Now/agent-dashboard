@@ -1,10 +1,11 @@
 /**
  * Verifies the executable snippets shipped inside the slash-command docs
- * (commands/setup.md, update.md, check-usage.md, setup-alias.md) and the
+ * (commands/setup.md, check-usage.md, setup-alias.md) and the
  * README manual-install line honor CLAUDE_CONFIG_DIR. Snippets are extracted
  * from the shipped markdown, so doc edits that break multi-account routing
  * fail here. Markdown files sit outside the @tested/@covers marker system;
- * this file references them by path instead.
+ * this file references them by path instead. The host-owned update command
+ * is checked separately without invoking real provider CLIs.
  * @handbook 8.1-test-structure
  * @handbook 8.5-doc-snippet-tests
  */
@@ -91,7 +92,7 @@ describe.skipIf(process.platform === 'win32')('commands/*.md CLAUDE_CONFIG_DIR s
   const settingsCommand = (dir: string) =>
     JSON.parse(readFileSync(path.join(dir, 'settings.json'), 'utf-8')).statusLine.command as string;
 
-  // Both setup and update now write a fixed shim path (not a version-pinned dist path).
+  // Setup writes a fixed shim path (not a version-pinned dist path).
   // Always quoted (FIX A): a space-only quoting check missed shell metacharacters.
   const shimPath = (dir: string) => path.join(dir, 'plugins/data/agent-dashboard-agent-dashboard/statusline.mjs');
   const shimCommand = (dir: string) => `node ${JSON.stringify(shimPath(dir))}`;
@@ -128,23 +129,11 @@ describe.skipIf(process.platform === 'win32')('commands/*.md CLAUDE_CONFIG_DIR s
 
   const INSTALL_START = `CFGDIR="\${CLAUDE_CONFIG_DIR:-$HOME/.claude}"; CFGDIR="$CFGDIR" node -e '`;
   const SETUP = () => block('commands/setup.md', INSTALL_START);
-  // update.md's step 2 (install/refresh the shim + point settings.json at it) is the
-  // same block, byte-for-byte, as setup's; step 3 only reports a version and writes nothing.
-  const UPDATE = () => block('commands/update.md', INSTALL_START);
-  const UPDATE_REPORT = () =>
-    block('commands/update.md', `CFGDIR="\${CLAUDE_CONFIG_DIR:-$HOME/.claude}" node -e '`);
   const CHECK_USAGE = () =>
     block(
       'commands/check-usage.md',
       `CFGDIR="\${CLAUDE_CONFIG_DIR:-$HOME/.claude}"; SCRIPT="$(CFGDIR="$CFGDIR" node -e '`
     ).replace(/ \$ARGUMENTS$/, '');
-
-  it('setup and update step 2 stay byte-identical', () => {
-    // Markdown has no include, so the block is necessarily re-embedded rather than shared.
-    // Assert the invariant the duplication rests on instead of only asserting it in a
-    // comment: a fix applied to one file and not the other is caught here.
-    expect(UPDATE()).toBe(SETUP());
-  });
 
   it('setup writes the default config dir when CLAUDE_CONFIG_DIR is unset', () => {
     run(SETUP());
@@ -168,32 +157,12 @@ describe.skipIf(process.platform === 'win32')('commands/*.md CLAUDE_CONFIG_DIR s
     expect(settingsCommand(cfgDir)).toBe(shimCommand(cfgDir));
   });
 
-  it('update rewrites the command in the config dir the env selects', () => {
-    run(UPDATE(), { CLAUDE_CONFIG_DIR: ALT });
-    expect(settingsCommand(ALT)).toBe(shimCommand(ALT));
-    run(UPDATE());
-    const cfgDir = path.join(HOME, '.claude');
-    expect(settingsCommand(cfgDir)).toBe(shimCommand(cfgDir));
-  });
-
-  it('setup then update leaves settings.json byte-identical', () => {
-    // Two separate writers (this doc snippet and the SessionStart hook) both produce
-    // statusLine.command; pin that running setup then update is a true no-op.
+  it('running setup twice leaves settings.json byte-identical', () => {
     const cfgDir = path.join(HOME, '.claude');
     run(SETUP());
-    const afterSetup = readFileSync(path.join(cfgDir, 'settings.json'), 'utf-8');
-    run(UPDATE());
-    const afterUpdate = readFileSync(path.join(cfgDir, 'settings.json'), 'utf-8');
-    expect(afterUpdate).toBe(afterSetup);
-  });
-
-  it('update reports the resolved build path for the selected config dir', () => {
-    expect(run(UPDATE_REPORT()).trim()).toBe(
-      path.join(HOME, '.claude', 'plugins/cache/agent-dashboard/agent-dashboard/1.31.1/dist/index.js')
-    );
-    expect(run(UPDATE_REPORT(), { CLAUDE_CONFIG_DIR: ALT }).trim()).toBe(
-      path.join(ALT, 'plugins/cache/agent-dashboard/agent-dashboard/2.0.0/dist/index.js')
-    );
+    const initial = readFileSync(path.join(cfgDir, 'settings.json'), 'utf-8');
+    run(SETUP());
+    expect(readFileSync(path.join(cfgDir, 'settings.json'), 'utf-8')).toBe(initial);
   });
 
   it('check-usage resolves the script inside the selected config dir', () => {
@@ -212,9 +181,9 @@ describe.skipIf(process.platform === 'win32')('commands/*.md CLAUDE_CONFIG_DIR s
     expect(run(`${fn}\ncheck-ai`, { CLAUDE_CONFIG_DIR: ALT }).trim()).toContain('2.0.0/dist/check-usage.js');
   });
 
-  it('setup, update, check-usage, and check-ai fail loudly when nothing is installed', () => {
+  it('setup, check-usage, and check-ai fail loudly when nothing is installed', () => {
     const empty = path.join(SB, 'nothing-installed', '.claude');
-    for (const cmd of [SETUP(), UPDATE(), UPDATE_REPORT(), CHECK_USAGE()]) {
+    for (const cmd of [SETUP(), CHECK_USAGE()]) {
       expect(() => run(cmd, { CLAUDE_CONFIG_DIR: empty })).toThrowError(
         /agent-dashboard is not installed in/
       );
@@ -251,5 +220,47 @@ describe.skipIf(process.platform === 'win32')('commands/*.md CLAUDE_CONFIG_DIR s
     expect(existsSync(path.join(HOME, '.claude/plugins/agent-dashboard/.git'))).toBe(true);
     run(clone, { CLAUDE_CONFIG_DIR: ALT });
     expect(existsSync(path.join(ALT, 'plugins/agent-dashboard/.git'))).toBe(true);
+  });
+});
+
+// Update is now delegated to each host's plugin manager, not a manual shim
+// rewrite. Guard the documented host-specific CLI contract without performing
+// any real install/update or touching a live CLI configuration.
+describe('host-managed plugin update instructions', () => {
+  const doc = read('commands/update.md');
+  const skill = read('plugins/agent-dashboard/skills/agent-dashboard-update/SKILL.md');
+  it('refreshes and updates the Claude plugin with the host CLI', () => {
+    expect(block('commands/update.md', 'claude plugin marketplace update')).toBe([
+      'claude plugin marketplace update agent-dashboard --json',
+      'claude plugin update agent-dashboard@agent-dashboard --json',
+    ].join('\n'));
+    expect(skill).toContain('claude plugin marketplace update agent-dashboard --json');
+    expect(skill).toContain('claude plugin update agent-dashboard@agent-dashboard --json');
+  });
+
+  it('inspects Codex marketplace and installed/available entries before a conditional add', () => {
+    expect(block('commands/update.md', 'codex plugin marketplace upgrade')).toBe([
+      'codex plugin marketplace upgrade agent-dashboard',
+      'codex plugin list --json',
+      'codex plugin list --available --json',
+    ].join('\n'));
+    expect(block('commands/update.md', 'codex plugin add')).toBe(
+      'codex plugin add agent-dashboard@agent-dashboard'
+    );
+    expect(skill).toContain('codex plugin marketplace upgrade agent-dashboard');
+    expect(skill).toContain('codex plugin add agent-dashboard@agent-dashboard');
+    expect(skill).toContain('Update only stale installations');
+    expect(doc).toMatch(/Only when the installed version is stale, and after all Codex sessions are\s+closed/);
+  });
+
+  it('does not rewrite user config or update the host CLIs', () => {
+    expect(doc).not.toMatch(/^CFGDIR=|^claude update|^codex update|^codex plugin update/m);
+    expect(doc).toContain('Never update Claude');
+    expect(doc).toContain('Code or Codex CLI itself');
+  });
+
+  it('does not retry a locked Codex cache in a loop', () => {
+    expect(doc).toContain('do not retry in a loop');
+    expect(doc).toContain('close every Codex process before retrying');
   });
 });
