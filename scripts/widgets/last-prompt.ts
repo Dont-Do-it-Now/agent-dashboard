@@ -5,6 +5,7 @@
  * @tested scripts/__tests__/widgets.test.ts
  */
 
+import { stripVTControlCharacters } from 'node:util';
 import type { Widget } from './base.js';
 import type { WidgetContext, LastPromptData } from '../types.js';
 import { colorize, getTheme } from '../utils/colors.js';
@@ -26,6 +27,9 @@ export const lastPromptWidget: Widget<LastPromptData> = {
   render(data: LastPromptData, _ctx: WidgetContext): string {
     const theme = getTheme();
     const timeStr = new Date(data.timestamp).toTimeString().slice(0, 5);
-    return `${ICON.speech} ${colorize(timeStr, theme.secondary)} ${truncate(data.text, 60)}`;
+    // Prompt text is user-controlled. Strip terminal escapes before adding
+    // trusted widget color, and collapse remaining control characters.
+    const text = stripVTControlCharacters(data.text).replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ').replace(/\s+/g, ' ').trim();
+    return `${ICON.speech} ${colorize(timeStr, theme.secondary)} ${truncate(text, 60)}`;
   },
 };

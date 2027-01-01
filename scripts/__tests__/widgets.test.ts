@@ -2909,6 +2909,19 @@ describe('widgets', () => {
       expect(result).toContain('Fix the login bug');
     });
 
+    it.each([
+      ['normal prompt', 'normal prompt'],
+      ['line one\r\nline two', 'line one line two'],
+      ['before \x1b[31mcolored\x1b[0m after', 'before colored after'],
+      ['one\x07two\x85three', 'one two three'],
+      ['한글 😀 ordinary', '한글 😀 ordinary'],
+    ])('renders prompt controls only as safe display text: %j', (text, expected) => {
+      const ctx = createContext();
+      const result = lastPromptWidget.render({ text, timestamp: '2024-01-01T12:30:00Z' }, ctx);
+      // Trusted widget styling is allowed in the prefix, never in prompt text.
+      expect(result.endsWith(expected)).toBe(true);
+    });
+
     it('should truncate long prompts to 60 chars', () => {
       const ctx = createContext();
       const longText = 'A'.repeat(80);

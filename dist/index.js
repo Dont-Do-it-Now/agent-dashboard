@@ -4916,6 +4916,9 @@ var todayCostWidget = {
   }
 };
 
+// scripts/widgets/last-prompt.ts
+import { stripVTControlCharacters } from "node:util";
+
 // scripts/utils/history-parser.ts
 import { open as open4, stat as stat10 } from "fs/promises";
 import { join as join7 } from "path";
@@ -5020,7 +5023,8 @@ var lastPromptWidget = {
   render(data, _ctx) {
     const theme = getTheme();
     const timeStr = new Date(data.timestamp).toTimeString().slice(0, 5);
-    return `${ICON.speech} ${colorize(timeStr, theme.secondary)} ${truncate(data.text, 60)}`;
+    const text = stripVTControlCharacters(data.text).replace(/[\u0000-\u001f\u007f-\u009f]/g, " ").replace(/\s+/g, " ").trim();
+    return `${ICON.speech} ${colorize(timeStr, theme.secondary)} ${truncate(text, 60)}`;
   }
 };
 
