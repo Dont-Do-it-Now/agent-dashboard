@@ -86,8 +86,15 @@ export async function getLastUserPrompt(
       // Keep an incomplete leading line as bytes so split UTF-8 characters
       // are decoded only after the complete JSON record is available.
       let remainder = Buffer.alloc(0);
+      // A conventional ASCII session ID must occur verbatim in its JSON
+      // record unless it is Unicode-escaped. Skip irrelevant records before
+      // decoding or parsing; arbitrary IDs and escapes retain the full parser.
+      const literalSessionId = sessionId.length > 0 && !/[^A-Za-z0-9_-]/.test(sessionId)
+        ? Buffer.from(sessionId) : null;
+      const unicodeEscape = Buffer.from('\\u');
       const parse = (line: Buffer): LastPromptData | null => {
         if (!line.length) return null;
+        if (literalSessionId && !line.includes(literalSessionId) && !line.includes(unicodeEscape)) return null;
         try {
           const entry = JSON.parse(line.toString('utf8')) as {
             sessionId?: string;

@@ -140,6 +140,40 @@ describe('history-parser', () => {
       expect((await getLastUserPrompt('sess-1'))?.text).toBe('Still working');
     });
 
+    it('skips decoding unrelated prompt records while retaining exact session matching', async () => {
+      const target = 'session-aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee';
+      const entry = (sessionId: string, display: string) =>
+        JSON.stringify({ sessionId, display, timestamp: '2024-01-01T10:00:00Z' });
+      await writeFile(HISTORY_FILE, [
+        entry(target, 'Expected'),
+        ...Array.from({ length: 500 }, (_, i) => entry('other-' + i, 'unrelated synthetic prompt '.repeat(8))),
+        entry('other', target), // ID-like text in the prompt is not a match
+      ].join('\n'));
+      const { getLastUserPrompt } = await import('../utils/history-parser.js');
+      const parse = vi.spyOn(JSON, 'parse');
+      try {
+        expect((await getLastUserPrompt(target))?.text).toBe('Expected');
+        const promptParses = parse.mock.calls.filter(([input]) =>
+          typeof input === 'string' && input.startsWith('{"sessionId":'));
+        expect(promptParses).toHaveLength(2);
+      } finally { parse.mockRestore(); }
+    });
+
+    it('preserves escaped session IDs and unusual IDs', async () => {
+      await writeFile(HISTORY_FILE, [
+        '{"sessionId":"\\u0073ess-1","display":"Escaped match","timestamp":"time"}',
+        '{"sessionId":"sess-1","sessionId":"other","display":"Duplicate key","timestamp":"time"}',
+        JSON.stringify({ sessionId: '세션😀', display: 'Unicode match', timestamp: 'time' }),
+        JSON.stringify({ sessionId: 'quote"session', display: 'Quoted match', timestamp: 'time' }),
+        JSON.stringify({ sessionId: 'line\n', display: 'Newline match', timestamp: 'time' }),
+      ].join('\n'));
+      const { getLastUserPrompt } = await import('../utils/history-parser.js');
+      expect((await getLastUserPrompt('sess-1'))?.text).toBe('Escaped match');
+      expect((await getLastUserPrompt('세션😀'))?.text).toBe('Unicode match');
+      expect((await getLastUserPrompt('quote"session'))?.text).toBe('Quoted match');
+      expect((await getLastUserPrompt('line\n'))?.text).toBe('Newline match');
+    });
+
     it('assembles large UTF-8 prompt lines across chunk boundaries', async () => {
       const pasted = '한글😀'.repeat(3500);
       await writeFile(HISTORY_FILE, JSON.stringify({

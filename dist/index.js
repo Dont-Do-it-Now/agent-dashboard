@@ -5038,8 +5038,12 @@ async function getLastUserPrompt(sessionId) {
     try {
       let position = fileStat.size;
       let remainder = Buffer.alloc(0);
+      const literalSessionId = sessionId.length > 0 && !/[^A-Za-z0-9_-]/.test(sessionId) ? Buffer.from(sessionId) : null;
+      const unicodeEscape = Buffer.from("\\u");
       const parse = (line) => {
         if (!line.length)
+          return null;
+        if (literalSessionId && !line.includes(literalSessionId) && !line.includes(unicodeEscape))
           return null;
         try {
           const entry = JSON.parse(line.toString("utf8"));
