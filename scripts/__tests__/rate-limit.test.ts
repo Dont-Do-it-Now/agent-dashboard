@@ -80,6 +80,14 @@ describe('rate-limit widgets', () => {
       expect(data?.isError).toBeUndefined();
     });
 
+    it('keeps known usage readable when the stored reset time is invalid', () => {
+      const ctx = createContext(null);
+      const result = rateLimit5hWidget.render({ utilization: 75, resetsAt: 'invalid-date' }, ctx);
+      expect(result).toContain('75%');
+      expect(result).toContain('(—)');
+      expect(result).not.toContain('NaN');
+    });
+
     it('should render utilization percentage', () => {
       const ctx = createContext(null);
       const data = { utilization: 75, resetsAt: null };

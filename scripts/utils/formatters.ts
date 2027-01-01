@@ -34,9 +34,11 @@ export function formatCost(cost: number): string {
  * Examples: 3d2h, 2h30m, 45m, 5m
  */
 export function formatTimeRemaining(resetAt: string | Date, t: Translations): string {
-  const reset = typeof resetAt === 'string' ? new Date(resetAt) : resetAt;
-  const now = new Date();
-  const diffMs = reset.getTime() - now.getTime();
+  const resetMs = typeof resetAt === 'string' ? Date.parse(resetAt)
+    : resetAt instanceof Date ? resetAt.getTime() : NaN;
+  // An invalid timestamp is unknown, not a reset that already happened.
+  if (!Number.isFinite(resetMs)) return '—';
+  const diffMs = resetMs - Date.now();
 
   if (diffMs <= 0) return `0${t.time.minutes}`;
 
@@ -124,6 +126,7 @@ export function calculatePercent(current: number, total: number): number {
  * Examples: 3600000 -> "1h", 5400000 -> "1h30m", 300000 -> "5m"
  */
 export function formatDuration(ms: number, t: { hours: string; minutes: string }): string {
+  if (!Number.isFinite(ms)) return '—';
   if (ms <= 0) return `0${t.minutes}`;
 
   const totalMinutes = Math.floor(ms / (1000 * 60));
@@ -250,6 +253,7 @@ export function sparkline(values: readonly number[]): string {
 
 /** Second-resolution elapsed time: `42s`, `3m12s`, `1h05m`. */
 export function formatElapsed(ms: number): string {
+  if (!Number.isFinite(ms)) return '—';
   const totalSeconds = Math.max(0, Math.floor(ms / 1000));
   if (totalSeconds < 60) return `${totalSeconds}s`;
   const totalMinutes = Math.floor(totalSeconds / 60);

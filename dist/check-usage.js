@@ -1042,9 +1042,10 @@ import path4 from "path";
 
 // scripts/utils/formatters.ts
 function formatTimeRemaining(resetAt, t) {
-  const reset = typeof resetAt === "string" ? new Date(resetAt) : resetAt;
-  const now = /* @__PURE__ */ new Date();
-  const diffMs = reset.getTime() - now.getTime();
+  const resetMs = typeof resetAt === "string" ? Date.parse(resetAt) : resetAt instanceof Date ? resetAt.getTime() : NaN;
+  if (!Number.isFinite(resetMs))
+    return "\u2014";
+  const diffMs = resetMs - Date.now();
   if (diffMs <= 0)
     return `0${t.time.minutes}`;
   const totalMinutes = Math.floor(diffMs / (1e3 * 60));

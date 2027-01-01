@@ -69,6 +69,10 @@ describe('formatters', () => {
   });
 
   describe('formatTimeRemaining', () => {
+    it.each(['invalid-date', new Date(NaN), ''])('marks unknown reset times instead of displaying NaN: %s', (value) => {
+      expect(formatTimeRemaining(value, MOCK_TRANSLATIONS)).toBe('—');
+    });
+
     it('should return 0m for past times', () => {
       const pastTime = new Date(Date.now() - 60000);
       expect(formatTimeRemaining(pastTime, MOCK_TRANSLATIONS)).toBe('0m');
@@ -188,6 +192,10 @@ describe('formatters', () => {
   });
 
   describe('formatDuration', () => {
+    it.each([NaN, Infinity, -Infinity])('marks unknown duration: %s', (value) => {
+      expect(formatDuration(value, { hours: 'h', minutes: 'm' })).toBe('—');
+    });
+
     const timeLabels = { hours: 'h', minutes: 'm' };
 
     it('should return 0m for zero or negative', () => {
@@ -265,6 +273,10 @@ describe('sparkline', () => {
 });
 
 describe('formatElapsed', () => {
+  it.each([NaN, Infinity, -Infinity])('marks unknown elapsed time: %s', (value) => {
+    expect(formatElapsed(value)).toBe('—');
+  });
+
   it.each([
     [0, '0s'], [42_000, '42s'], [192_000, '3m12s'], [3_900_000, '1h05m'], [-5, '0s'],
   ])('%d ms -> %s', (ms, expected) => {

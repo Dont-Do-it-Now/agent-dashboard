@@ -1307,9 +1307,10 @@ function formatCost(cost) {
   return `$${cost.toFixed(2)}`;
 }
 function formatTimeRemaining(resetAt, t) {
-  const reset = typeof resetAt === "string" ? new Date(resetAt) : resetAt;
-  const now = /* @__PURE__ */ new Date();
-  const diffMs = reset.getTime() - now.getTime();
+  const resetMs = typeof resetAt === "string" ? Date.parse(resetAt) : resetAt instanceof Date ? resetAt.getTime() : NaN;
+  if (!Number.isFinite(resetMs))
+    return "\u2014";
+  const diffMs = resetMs - Date.now();
   if (diffMs <= 0)
     return `0${t.time.minutes}`;
   const totalMinutes = Math.floor(diffMs / (1e3 * 60));
@@ -1366,6 +1367,8 @@ function calculatePercent(current, total) {
   return Math.min(100, Math.round(current / total * 100));
 }
 function formatDuration(ms, t) {
+  if (!Number.isFinite(ms))
+    return "\u2014";
   if (ms <= 0)
     return `0${t.minutes}`;
   const totalMinutes = Math.floor(ms / (1e3 * 60));
@@ -1447,6 +1450,8 @@ function sparkline(values) {
   }).join("");
 }
 function formatElapsed(ms) {
+  if (!Number.isFinite(ms))
+    return "\u2014";
   const totalSeconds = Math.max(0, Math.floor(ms / 1e3));
   if (totalSeconds < 60)
     return `${totalSeconds}s`;
