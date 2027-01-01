@@ -1739,7 +1739,7 @@ function getLimitData(limits, key) {
 function shouldHideAnthropicLimits(ctx) {
   if (isZaiProvider())
     return true;
-  if (ctx && isAntigravityHost(ctx.stdin) && !ctx.rateLimits?.five_hour && !ctx.rateLimits?.seven_day) {
+  if (ctx && isAntigravityHost(ctx.stdin) && !ctx.rateLimits?.five_hour && !ctx.rateLimits?.seven_day && !ctx.rateLimits?.five_hour_claude && !ctx.rateLimits?.seven_day_claude) {
     return true;
   }
   return false;
@@ -1754,6 +1754,9 @@ var rateLimit5hWidget = {
     if (shouldHideAnthropicLimits(ctx))
       return null;
     const { rateLimits } = ctx;
+    if (isAntigravityHost(ctx.stdin)) {
+      return getLimitData(rateLimits, "five_hour") ?? getLimitData(rateLimits, "five_hour_claude");
+    }
     if (!rateLimits?.five_hour && !rateLimits?.seven_day) {
       return { utilization: 0, resetsAt: null, isError: true };
     }
@@ -1769,7 +1772,7 @@ var rateLimit7dWidget = {
   async getData(ctx) {
     if (shouldHideAnthropicLimits(ctx))
       return null;
-    return getLimitData(ctx.rateLimits, "seven_day");
+    return getLimitData(ctx.rateLimits, "seven_day") ?? (isAntigravityHost(ctx.stdin) ? getLimitData(ctx.rateLimits, "seven_day_claude") : null);
   },
   render(data, ctx) {
     return renderRateLimit(data, ctx, "7d_all");

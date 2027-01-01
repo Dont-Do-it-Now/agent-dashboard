@@ -111,4 +111,20 @@ describe('antigravity-stdin adapter', () => {
     expect(sevenDay?.utilization).toBe(6);
     expect(sevenDay?.resetsAt).toBe('2026-07-06T07:50:32Z');
   });
+  it.each([
+    ['gemini-5h', rateLimit5hWidget, 'gemini-20%', 'claude---'],
+    ['3p-5h', rateLimit5hWidget, 'gemini---', 'claude-20%'],
+    ['gemini-weekly', rateLimit7dWidget, 'gemini-20%', 'claude---'],
+    ['3p-weekly', rateLimit7dWidget, 'gemini---', 'claude-20%'],
+  ] as const)('renders a standalone %s quota', async (bucket, widget, gemini, claude) => {
+    const stdin = createAntigravityStdin({ quota: { [bucket]: { remaining_fraction: 0.8 } } });
+    const ctx: WidgetContext = {
+      stdin, config: MOCK_CONFIG, translations: MOCK_TRANSLATIONS, rateLimits: parseAntigravityQuota(stdin),
+    };
+    const data = await widget.getData(ctx);
+    expect(data).not.toBeNull();
+    const rendered = widget.render(data!, ctx).replace(/\x1b\[[0-9;]*m/g, '');
+    expect(rendered).toContain(gemini);
+    expect(rendered).toContain(claude);
+  });
 });
