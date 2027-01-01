@@ -14,6 +14,7 @@ import { getClaudeConfigDir } from './config-dir.js';
 import type { LastPromptData } from '../types.js';
 
 const CHUNK = 16 * 1024;
+const MAX_TAIL = 256 * 1024;
 
 /**
  * Replace [Pasted text #N ...] placeholders in display with actual content
@@ -45,8 +46,8 @@ let historyCache: {
 
 /**
  * Get the last user prompt from the config dir's history.jsonl.
- * Tail-reads the last 16KB and reverse-scans for the current session's
- * most recent entry. Results are cached while the file identity is unchanged.
+ * Reads backward in 16 KiB chunks, stopping at the nearest complete match
+ * or a 256 KiB tail limit. Results are cached while file identity is unchanged.
  */
 export async function getLastUserPrompt(
   sessionId: string
@@ -78,17 +79,17 @@ export async function getLastUserPrompt(
     // Bind this invocation to its own cache generation before awaiting I/O.
     // A concurrent call for another config directory must never receive its results.
     const cache = historyCache;
-    const size = Math.min(CHUNK, fileStat.size);
+    const limit = Math.max(0, fileStat.size - MAX_TAIL);
     const fd = await open(historyPath, 'r');
     try {
-      const buffer = Buffer.alloc(size);
-      await fd.read(buffer, 0, size, fileStat.size - size);
-      const lines = buffer.toString('utf-8').split('\n');
-
-      for (let i = lines.length - 1; i >= 0; i--) {
-        if (!lines[i]) continue;
+      let position = fileStat.size;
+      // Keep an incomplete leading line as bytes so split UTF-8 characters
+      // are decoded only after the complete JSON record is available.
+      let remainder = Buffer.alloc(0);
+      const parse = (line: Buffer): LastPromptData | null => {
+        if (!line.length) return null;
         try {
-          const entry = JSON.parse(lines[i]) as {
+          const entry = JSON.parse(line.toString('utf8')) as {
             sessionId?: string;
             display?: string;
             pastedContents?: Record<string, { content?: string }>;
@@ -96,14 +97,43 @@ export async function getLastUserPrompt(
           };
           if (entry.sessionId === sessionId && entry.display?.trim() && entry.timestamp) {
             const text = resolvePastedText(entry.display, entry.pastedContents);
-            const result: LastPromptData = {
-              text: text.replace(/\s+/g, ' ').trim(),
-              timestamp: entry.timestamp,
-            };
+            return { text: text.replace(/\s+/g, ' ').trim(), timestamp: entry.timestamp };
+          }
+        } catch { /* skip malformed lines */ }
+        return null;
+      };
+
+      while (position > limit) {
+        const size = Math.min(CHUNK, position - limit);
+        const start = position - size;
+        const buffer = Buffer.alloc(size);
+        const { bytesRead } = await fd.read(buffer, 0, size, start);
+        // The file may have been truncated since stat. Do not cache a
+        // partial or zero-filled read as if it were a complete prompt.
+        if (bytesRead !== size) return null;
+        const data = remainder.length ? Buffer.concat([buffer, remainder]) : buffer;
+        let end = data.length;
+        while (end > 0) {
+          const newline = data.lastIndexOf(0x0a, end - 1);
+          if (newline < 0) break;
+          const result = parse(data.subarray(newline + 1, end));
+          if (result) {
             cache.results.set(sessionId, result);
             return result;
           }
-        } catch { /* skip malformed lines */ }
+          end = newline;
+        }
+        // Only byte zero proves this leading fragment is a complete line.
+        // At the bounded tail edge, ignore any unknown-prefix fragment.
+        if (start === 0) {
+          const result = parse(data.subarray(0, end));
+          if (result) {
+            cache.results.set(sessionId, result);
+            return result;
+          }
+        }
+        remainder = data.subarray(0, end);
+        position = start;
       }
     } finally {
       await fd.close();

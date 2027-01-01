@@ -129,6 +129,40 @@ describe('history-parser', () => {
       expect(result?.text).toBe('[Pasted text #1 +3 lines]');
     });
 
+    it('finds the active session behind more than one chunk of other prompts', async () => {
+      const entry = (sessionId: string, display: string) =>
+        JSON.stringify({ sessionId, display, timestamp: '2024-01-01T10:00:00Z' });
+      await writeFile(HISTORY_FILE, [
+        entry('sess-1', 'Still working'),
+        ...Array.from({ length: 90 }, (_, i) => entry('other-' + i, 'x'.repeat(800))),
+      ].join('\n'));
+      const { getLastUserPrompt } = await import('../utils/history-parser.js');
+      expect((await getLastUserPrompt('sess-1'))?.text).toBe('Still working');
+    });
+
+    it('assembles large UTF-8 prompt lines across chunk boundaries', async () => {
+      const pasted = '한글😀'.repeat(3500);
+      await writeFile(HISTORY_FILE, JSON.stringify({
+        sessionId: 'sess-1', display: '[Pasted text #1]',
+        pastedContents: { '1': { content: pasted } },
+        timestamp: '2024-01-01T10:00:00Z',
+      }));
+      const { getLastUserPrompt } = await import('../utils/history-parser.js');
+      expect((await getLastUserPrompt('sess-1'))?.text).toBe(pasted);
+    });
+
+    it('returns null for a prompt beyond the bounded history tail', async () => {
+      const entry = (sessionId: string, display: string) =>
+        JSON.stringify({ sessionId, display, timestamp: '2024-01-01T10:00:00Z' });
+      await writeFile(HISTORY_FILE, [
+        entry('sess-1', 'Too old'),
+        ...Array.from({ length: 350 }, () => entry('other', 'x'.repeat(1000))),
+      ].join('\n'));
+      const { getLastUserPrompt } = await import('../utils/history-parser.js');
+      expect(await getLastUserPrompt('sess-1')).toBeNull();
+      expect((await getLastUserPrompt('other'))?.text).toBe('x'.repeat(1000));
+    });
+
     it('invalidates cached prompts when a file is replaced at equal size', async () => {
       const entry = (display: string) => JSON.stringify({ sessionId: 'sess-1', display, timestamp: '2024-01-01T10:00:00Z' });
       await writeFile(HISTORY_FILE, entry('Old prompt'));

@@ -4903,6 +4903,7 @@ var todayCostWidget = {
 import { open as open4, stat as stat10 } from "fs/promises";
 import { join as join7 } from "path";
 var CHUNK = 16 * 1024;
+var MAX_TAIL = 256 * 1024;
 function resolvePastedText(display, pastedContents) {
   if (!pastedContents)
     return display;
@@ -4932,28 +4933,53 @@ async function getLastUserPrompt(sessionId) {
       };
     }
     const cache = historyCache;
-    const size = Math.min(CHUNK, fileStat.size);
+    const limit = Math.max(0, fileStat.size - MAX_TAIL);
     const fd = await open4(historyPath, "r");
     try {
-      const buffer = Buffer.alloc(size);
-      await fd.read(buffer, 0, size, fileStat.size - size);
-      const lines = buffer.toString("utf-8").split("\n");
-      for (let i = lines.length - 1; i >= 0; i--) {
-        if (!lines[i])
-          continue;
+      let position = fileStat.size;
+      let remainder = Buffer.alloc(0);
+      const parse = (line) => {
+        if (!line.length)
+          return null;
         try {
-          const entry = JSON.parse(lines[i]);
+          const entry = JSON.parse(line.toString("utf8"));
           if (entry.sessionId === sessionId && entry.display?.trim() && entry.timestamp) {
             const text = resolvePastedText(entry.display, entry.pastedContents);
-            const result = {
-              text: text.replace(/\s+/g, " ").trim(),
-              timestamp: entry.timestamp
-            };
-            cache.results.set(sessionId, result);
-            return result;
+            return { text: text.replace(/\s+/g, " ").trim(), timestamp: entry.timestamp };
           }
         } catch {
         }
+        return null;
+      };
+      while (position > limit) {
+        const size = Math.min(CHUNK, position - limit);
+        const start = position - size;
+        const buffer = Buffer.alloc(size);
+        const { bytesRead } = await fd.read(buffer, 0, size, start);
+        if (bytesRead !== size)
+          return null;
+        const data = remainder.length ? Buffer.concat([buffer, remainder]) : buffer;
+        let end = data.length;
+        while (end > 0) {
+          const newline = data.lastIndexOf(10, end - 1);
+          if (newline < 0)
+            break;
+          const result = parse(data.subarray(newline + 1, end));
+          if (result) {
+            cache.results.set(sessionId, result);
+            return result;
+          }
+          end = newline;
+        }
+        if (start === 0) {
+          const result = parse(data.subarray(0, end));
+          if (result) {
+            cache.results.set(sessionId, result);
+            return result;
+          }
+        }
+        remainder = data.subarray(0, end);
+        position = start;
       }
     } finally {
       await fd.close();
