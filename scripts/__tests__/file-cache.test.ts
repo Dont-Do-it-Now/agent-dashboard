@@ -3,8 +3,8 @@
  * @covers scripts/utils/file-cache.ts
  */
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import { mkdtempSync, rmSync, statSync, writeFileSync, existsSync, utimesSync } from 'fs';
-import { writeFile } from 'fs/promises';
+import { mkdtempSync, rmSync, statSync, writeFileSync, existsSync, utimesSync, symlinkSync, readFileSync, readdirSync } from 'fs';
+import { mkdir, writeFile } from 'fs/promises';
 import os from 'os';
 import path from 'path';
 import {
@@ -88,6 +88,46 @@ describe('file-cache', () => {
       await saveFileCache(cachePath, { v: 2 });
       const result = await loadFileCache<{ v: number }>(cachePath, 60);
       expect(result?.data).toEqual({ v: 2 });
+    });
+
+    it.skipIf(process.platform === 'win32')('does not overwrite a file behind a cache symlink', async () => {
+      const target = path.join(tmpDir, 'unrelated.txt');
+      writeFileSync(target, 'keep this content');
+      symlinkSync(target, cachePath);
+      await saveFileCache(cachePath, { x: 1 });
+      expect(readFileSync(target, 'utf8')).toBe('keep this content');
+      expect((await loadFileCache(cachePath, 60))?.data).toEqual({ x: 1 });
+    });
+
+    it('never exposes a truncated entry during concurrent cache refreshes', async () => {
+      await saveFileCache(cachePath, { value: 'initial' });
+      const a = { value: 'A'.repeat(2 * 1024 * 1024) };
+      const b = { value: 'B'.repeat(2 * 1024 * 1024) };
+      let finished = false;
+      const writers = Promise.all([saveFileCache(cachePath, a), saveFileCache(cachePath, b)])
+        .finally(() => { finished = true; });
+      const invalid: string[] = [];
+      let reads = 0;
+      while (!finished) {
+        const entry = await loadFileCache<{ value: string }>(cachePath, 60);
+        if (!entry || !['initial', a.value, b.value].includes(entry.data.value)) invalid.push('unreadable or partial');
+        reads++;
+      }
+      await writers;
+      expect(reads).toBeGreaterThan(0);
+      expect(invalid).toEqual([]);
+      expect([a.value, b.value]).toContain((await loadFileCache<{ value: string }>(cachePath, 60))?.data.value);
+    });
+
+    it('cleans only its own temporary file when publication fails', async () => {
+      const directory = path.join(tmpDir, 'blocked.json');
+      const unrelated = path.join(tmpDir, 'other.tmp');
+      await mkdir(directory);
+      writeFileSync(unrelated, 'preserve');
+      await saveFileCache(directory, { x: 1 });
+      expect(statSync(directory).isDirectory()).toBe(true);
+      expect(readFileSync(unrelated, 'utf8')).toBe('preserve');
+      expect(readdirSync(tmpDir).sort()).toEqual(['blocked.json', 'other.tmp']);
     });
 
     it('silently swallows errors on unwritable paths', async () => {

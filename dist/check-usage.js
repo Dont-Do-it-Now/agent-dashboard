@@ -112,7 +112,8 @@ function debugLog(context, message, error) {
 }
 
 // scripts/utils/file-cache.ts
-import { readFile as readFile2, writeFile, mkdir, readdir, stat as stat2, unlink } from "fs/promises";
+import { readFile as readFile2, open, rename, mkdir, readdir, stat as stat2, unlink } from "fs/promises";
+import { randomUUID } from "node:crypto";
 import os from "os";
 import path from "path";
 var FILE_CACHE_DIR = path.join(os.homedir(), ".cache", "agent-dashboard");
@@ -151,15 +152,27 @@ async function loadFileCache(cacheFile, ttlSeconds) {
   }
 }
 async function saveFileCache(cacheFile, data, mode = 384) {
+  let ownedTemp;
   try {
-    await mkdir(path.dirname(cacheFile), { recursive: true, mode: 448 });
-    await writeFile(
-      cacheFile,
-      JSON.stringify({ data, timestamp: Date.now() }),
-      { mode }
-    );
+    const dir = path.dirname(cacheFile);
+    await mkdir(dir, { recursive: true, mode: 448 });
+    const payload = JSON.stringify({ data, timestamp: Date.now() });
+    const temp = path.join(dir, `cache-write-${randomUUID()}.json`);
+    const handle = await open(temp, "wx", mode);
+    ownedTemp = temp;
+    try {
+      await handle.writeFile(payload);
+    } finally {
+      await handle.close();
+    }
+    await rename(temp, cacheFile);
+    ownedTemp = void 0;
   } catch (err) {
     debugLog("file-cache", `save failed for ${cacheFile}`, err);
+  } finally {
+    if (ownedTemp)
+      await unlink(ownedTemp).catch(() => {
+      });
   }
   cleanupExpiredCache().catch(() => {
   });
@@ -424,7 +437,7 @@ async function saveFileCache2(tokenHash, data) {
 }
 
 // scripts/utils/codex-client.ts
-import { readFile as readFile3, stat as stat3, writeFile as writeFile2, mkdir as mkdir2 } from "fs/promises";
+import { readFile as readFile3, stat as stat3, writeFile, mkdir as mkdir2 } from "fs/promises";
 import { execFile as execFile3 } from "child_process";
 import os2 from "os";
 import path2 from "path";
@@ -501,7 +514,7 @@ async function saveModelCache(model, configMtime) {
   try {
     await mkdir2(FILE_CACHE_DIR, { recursive: true });
     const cache = { model, configMtime };
-    await writeFile2(MODEL_CACHE_PATH, JSON.stringify(cache), "utf-8");
+    await writeFile(MODEL_CACHE_PATH, JSON.stringify(cache), "utf-8");
     debugLog("codex", "saveModelCache: saved", model);
   } catch (err) {
     debugLog("codex", "saveModelCache: error", err);

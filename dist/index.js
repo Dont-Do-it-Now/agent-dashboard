@@ -720,7 +720,8 @@ function debugLog(context, message, error) {
 }
 
 // scripts/utils/file-cache.ts
-import { readFile as readFile2, writeFile, mkdir, readdir, stat as stat2, unlink } from "fs/promises";
+import { readFile as readFile2, open, rename, mkdir, readdir, stat as stat2, unlink } from "fs/promises";
+import { randomUUID } from "node:crypto";
 import os from "os";
 import path from "path";
 var FILE_CACHE_DIR = path.join(os.homedir(), ".cache", "agent-dashboard");
@@ -759,15 +760,27 @@ async function loadFileCache(cacheFile, ttlSeconds) {
   }
 }
 async function saveFileCache(cacheFile, data, mode = 384) {
+  let ownedTemp;
   try {
-    await mkdir(path.dirname(cacheFile), { recursive: true, mode: 448 });
-    await writeFile(
-      cacheFile,
-      JSON.stringify({ data, timestamp: Date.now() }),
-      { mode }
-    );
+    const dir = path.dirname(cacheFile);
+    await mkdir(dir, { recursive: true, mode: 448 });
+    const payload = JSON.stringify({ data, timestamp: Date.now() });
+    const temp = path.join(dir, `cache-write-${randomUUID()}.json`);
+    const handle = await open(temp, "wx", mode);
+    ownedTemp = temp;
+    try {
+      await handle.writeFile(payload);
+    } finally {
+      await handle.close();
+    }
+    await rename(temp, cacheFile);
+    ownedTemp = void 0;
   } catch (err) {
     debugLog("file-cache", `save failed for ${cacheFile}`, err);
+  } finally {
+    if (ownedTemp)
+      await unlink(ownedTemp).catch(() => {
+      });
   }
   cleanupExpiredCache().catch(() => {
   });
@@ -2082,7 +2095,7 @@ var configCountsWidget = {
 };
 
 // scripts/utils/session.ts
-import { readFile as readFile5, mkdir as mkdir2, open, readdir as readdir3, unlink as unlink2, stat as stat5 } from "fs/promises";
+import { readFile as readFile5, mkdir as mkdir2, open as open2, readdir as readdir3, unlink as unlink2, stat as stat5 } from "fs/promises";
 import { join as join5 } from "path";
 import { homedir as homedir2 } from "os";
 var SESSION_DIR = join5(homedir2(), ".cache", "agent-dashboard", "sessions");
@@ -2132,7 +2145,7 @@ async function getOrCreateSessionStartTimeImpl(safeSessionId) {
     const startTime = Date.now();
     try {
       await mkdir2(SESSION_DIR, { recursive: true });
-      const fileHandle = await open(sessionFile, "wx");
+      const fileHandle = await open2(sessionFile, "wx");
       try {
         await fileHandle.writeFile(JSON.stringify({ startTime }), "utf-8");
       } finally {
@@ -2222,7 +2235,7 @@ var sessionDurationWidget = {
 };
 
 // scripts/utils/transcript-parser.ts
-import { open as open2, readFile as readFile6, stat as stat6 } from "fs/promises";
+import { open as open3, readFile as readFile6, stat as stat6 } from "fs/promises";
 import { basename as basename2 } from "path";
 var cachedTranscript = null;
 var SUBAGENT_TRANSCRIPT_RE = /[\\/]subagents[\\/]agent-[^\\/]+\.jsonl$/;
@@ -2328,12 +2341,12 @@ function pushCapped(list, item, max) {
     list.splice(0, list.length - max);
 }
 function xmlTag(text, tag) {
-  const open4 = `<${tag}>`;
-  const start = text.indexOf(open4);
+  const open5 = `<${tag}>`;
+  const start = text.indexOf(open5);
   if (start < 0)
     return void 0;
   const end = text.indexOf(`</${tag}>`, start);
-  return end < 0 ? void 0 : text.slice(start + open4.length, end).trim();
+  return end < 0 ? void 0 : text.slice(start + open5.length, end).trim();
 }
 function applyTaskNotification(existing, text, at) {
   const id = xmlTag(text, "task-id");
@@ -2655,7 +2668,7 @@ async function readBytes(filePath, offset, end) {
   const length = end - offset;
   if (length <= 0)
     return Buffer.alloc(0);
-  const fd = await open2(filePath, "r");
+  const fd = await open3(filePath, "r");
   try {
     const buffer = Buffer.alloc(length);
     const { bytesRead } = await fd.read(buffer, 0, length, offset);
@@ -3113,7 +3126,7 @@ var promptCacheMissesWidget = {
 };
 
 // scripts/utils/codex-client.ts
-import { readFile as readFile7, stat as stat7, writeFile as writeFile2, mkdir as mkdir3 } from "fs/promises";
+import { readFile as readFile7, stat as stat7, writeFile, mkdir as mkdir3 } from "fs/promises";
 import { execFile as execFile4 } from "child_process";
 import os2 from "os";
 import path2 from "path";
@@ -3190,7 +3203,7 @@ async function saveModelCache(model, configMtime) {
   try {
     await mkdir3(FILE_CACHE_DIR, { recursive: true });
     const cache = { model, configMtime };
-    await writeFile2(MODEL_CACHE_PATH, JSON.stringify(cache), "utf-8");
+    await writeFile(MODEL_CACHE_PATH, JSON.stringify(cache), "utf-8");
     debugLog("codex", "saveModelCache: saved", model);
   } catch (err) {
     debugLog("codex", "saveModelCache: error", err);
@@ -4632,7 +4645,7 @@ var forecastWidget = {
 };
 
 // scripts/utils/budget.ts
-import { readFile as readFile10, mkdir as mkdir4, writeFile as writeFile3 } from "fs/promises";
+import { readFile as readFile10, mkdir as mkdir4, writeFile as writeFile2 } from "fs/promises";
 import { join as join6 } from "path";
 import { homedir as homedir3 } from "os";
 var BUDGET_DIR = join6(homedir3(), ".cache", "agent-dashboard");
@@ -4667,7 +4680,7 @@ async function saveBudgetState(state) {
       await mkdir4(BUDGET_DIR, { recursive: true });
       dirEnsured = true;
     }
-    await writeFile3(BUDGET_FILE, JSON.stringify(state), "utf-8");
+    await writeFile2(BUDGET_FILE, JSON.stringify(state), "utf-8");
     budgetCache = state;
   } catch (error) {
     debugLog("budget", "Failed to save budget state", error);
@@ -4885,7 +4898,7 @@ var todayCostWidget = {
 };
 
 // scripts/utils/history-parser.ts
-import { open as open3, stat as stat10 } from "fs/promises";
+import { open as open4, stat as stat10 } from "fs/promises";
 import { join as join7 } from "path";
 var CHUNK = 16 * 1024;
 function resolvePastedText(display, pastedContents) {
@@ -4909,7 +4922,7 @@ async function getLastUserPrompt(sessionId) {
       historyCache = { path: historyPath, fileSize: fileStat.size, results: /* @__PURE__ */ new Map() };
     }
     const size = Math.min(CHUNK, fileStat.size);
-    const fd = await open3(historyPath, "r");
+    const fd = await open4(historyPath, "r");
     try {
       const buffer = Buffer.alloc(size);
       await fd.read(buffer, 0, size, fileStat.size - size);
@@ -5765,7 +5778,7 @@ function displayWidth(text) {
 }
 
 // scripts/utils/band-marker.ts
-import { mkdir as mkdir5, writeFile as writeFile4, unlink as unlink3, stat as stat12 } from "fs/promises";
+import { mkdir as mkdir5, writeFile as writeFile3, unlink as unlink3, stat as stat12 } from "fs/promises";
 import path5 from "path";
 var BAND_MARKER_TTL_MS = 18e4;
 var SAFE_SESSION_ID = /^[A-Za-z0-9-]{1,128}$/;
@@ -5779,7 +5792,7 @@ async function markBand(sessionId, dir = FILE_CACHE_DIR) {
   if (!file)
     return;
   await mkdir5(dir, { recursive: true });
-  await writeFile4(file, String(Date.now()));
+  await writeFile3(file, String(Date.now()));
 }
 async function clearBand(sessionId, dir = FILE_CACHE_DIR) {
   const file = bandMarkerPath(sessionId, dir);

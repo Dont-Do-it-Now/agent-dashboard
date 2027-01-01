@@ -3,8 +3,8 @@
  *
  * Pattern: a process that successfully fetches writes the result to a shared
  * file. Subsequent processes (or the same process after restart) read from the
- * file before issuing their own API call. No locking — the first writer wins,
- * concurrent writes are idempotent (last write wins on the same key).
+ * file before issuing their own API call. No locking; concurrent writes publish
+ * complete entries (last completed rename wins on the same key).
  *
  * This narrows the stampede window from "every cache-miss" to "first cache-miss
  * per TTL window across all processes." Multi-session users no longer pay N×
@@ -13,7 +13,8 @@
  * @handbook 4.7-cross-process-file-cache
  * @tested scripts/__tests__/file-cache.test.ts
  */
-import { readFile, writeFile, mkdir, readdir, stat, unlink } from 'fs/promises';
+import { readFile, open, rename, mkdir, readdir, stat, unlink } from 'fs/promises';
+import { randomUUID } from 'node:crypto';
 import os from 'os';
 import path from 'path';
 import { debugLog } from './debug.js';
@@ -107,15 +108,28 @@ export async function saveFileCache<T>(
   data: T,
   mode: number = 0o600
 ): Promise<void> {
+  let ownedTemp: string | undefined;
   try {
-    await mkdir(path.dirname(cacheFile), { recursive: true, mode: 0o700 });
-    await writeFile(
-      cacheFile,
-      JSON.stringify({ data, timestamp: Date.now() }),
-      { mode }
-    );
+    const dir = path.dirname(cacheFile);
+    await mkdir(dir, { recursive: true, mode: 0o700 });
+    const payload = JSON.stringify({ data, timestamp: Date.now() });
+    // Same-directory, exclusive temporary file: readers see the previous or the
+    // new complete entry, never an in-place truncation or a followed cache link.
+    // The normal cache- prefix also lets the expiry sweep recover orphan files.
+    const temp = path.join(dir, `cache-write-${randomUUID()}.json`);
+    const handle = await open(temp, 'wx', mode);
+    ownedTemp = temp;
+    try {
+      await handle.writeFile(payload);
+    } finally {
+      await handle.close();
+    }
+    await rename(temp, cacheFile);
+    ownedTemp = undefined;
   } catch (err) {
     debugLog('file-cache', `save failed for ${cacheFile}`, err);
+  } finally {
+    if (ownedTemp) await unlink(ownedTemp).catch(() => {});
   }
   cleanupExpiredCache().catch(() => {});
 }
