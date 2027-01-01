@@ -202,9 +202,20 @@ export function formatWindowLabel(
   if (windowSeconds === 5 * HOUR) return t.labels['5h'];
   if (windowSeconds === 7 * DAY) return t.labels['7d'];
 
-  if (windowSeconds >= DAY) return `${Math.round(windowSeconds / DAY)}${t.time.days}`;
-  if (windowSeconds >= HOUR) return `${Math.round(windowSeconds / HOUR)}${t.time.hours}`;
-  return `${Math.max(1, Math.round(windowSeconds / MINUTE))}${t.time.minutes}`;
+  // Do not round a 90-minute window to "2h" or a 36-hour window
+  // to "2d": the label is the window's duration, not an approximation.
+  let remaining = Math.max(1, Math.round(windowSeconds));
+  const units = [[DAY, t.time.days], [HOUR, t.time.hours],
+    [MINUTE, t.time.minutes], [1, t.time.seconds]] as const;
+  const parts: string[] = [];
+  for (const [size, unit] of units) {
+    const count = Math.floor(remaining / size);
+    if (count) {
+      parts.push(`${count}${unit}`);
+      remaining %= size;
+    }
+  }
+  return parts.join('');
 }
 
 /**

@@ -236,6 +236,16 @@ describe('formatters', () => {
       expect(formatWindowLabel(30 * 60, 'fallback', MOCK_TRANSLATIONS)).toBe('30m');
     });
 
+    it.each([
+      [5400, '1h30m'],
+      [129600, '1d12h'],
+      [3661, '1h1m1s'],
+      [45, '45s'],
+      [86399, '23h59m59s'],
+    ])('preserves mixed duration instead of rounding %s seconds to a different window', (seconds, expected) => {
+      expect(formatWindowLabel(seconds, 'fallback', MOCK_TRANSLATIONS)).toBe(expected);
+    });
+
     it('should localize derived labels with the translated time units', () => {
       const ko: Translations = {
         ...MOCK_TRANSLATIONS,
@@ -246,6 +256,8 @@ describe('formatters', () => {
       expect(formatWindowLabel(5 * 3600, 'fallback', ko)).toBe('5시간');
       expect(formatWindowLabel(30 * 86400, 'fallback', ko)).toBe('30일');
       expect(formatWindowLabel(3 * 3600, 'fallback', ko)).toBe('3시간');
+      expect(formatWindowLabel(5400, 'fallback', ko)).toBe('1시간30분');
+      expect(formatWindowLabel(129600, 'fallback', ko)).toBe('1일12시간');
     });
 
     it('should fall back when the duration is unknown or invalid', () => {

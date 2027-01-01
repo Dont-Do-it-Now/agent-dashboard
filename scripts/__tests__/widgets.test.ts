@@ -1495,6 +1495,21 @@ describe('widgets', () => {
       expect(result).toContain('10%');
     });
 
+    it('shows actual mixed-length quota windows from offline fixture data', () => {
+      const ctx = createContext();
+      const result = codexUsageWidget.render({
+        model: 'fixture-model', planType: 'fixture',
+        primaryPercent: 25, primaryResetAt: null, primaryWindowSeconds: 5400,
+        secondaryPercent: 10, secondaryResetAt: null, secondaryWindowSeconds: 129600,
+      }, ctx);
+      expect(result).toContain('1h30m:');
+      expect(result).toContain('1d12h:');
+      expect(result).toContain('25%');
+      expect(result).toContain('10%');
+      expect(result).not.toContain(' 2h:');
+      expect(result).not.toContain(' 2d:');
+    });
+
     it('should label a weekly primary window as 7d (Codex Pro)', async () => {
       // Pro returns one 604800s primary window and no secondary; labelling by
       // position rendered this as "5h" even though the reset was ~6 days out.
