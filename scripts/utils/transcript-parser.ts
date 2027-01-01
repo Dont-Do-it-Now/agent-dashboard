@@ -238,11 +238,17 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 /**
- * Parse JSONL content into transcript entries, skipping malformed lines
+ * Parse one JSONL record at a time, skipping malformed lines. Large cold
+ * reads should not hold every decoded message and a split-line array in
+ * memory while updating the bounded transcript summary.
  */
-function parseJsonlContent(content: string): TranscriptEntry[] {
-  const entries: TranscriptEntry[] = [];
-  for (const line of content.split('\n')) {
+function* parseJsonlContent(content: string): Generator<TranscriptEntry> {
+  let start = 0;
+  while (start < content.length) {
+    const newline = content.indexOf('\n', start);
+    const end = newline < 0 ? content.length : newline;
+    const line = content.slice(start, end);
+    start = end + 1;
     if (!line) continue;
     try {
       const raw: unknown = JSON.parse(line);
@@ -264,12 +270,11 @@ function parseJsonlContent(content: string): TranscriptEntry[] {
           continue;
         }
       }
-      entries.push(entry);
+      yield entry;
     } catch {
       // Skip malformed lines
     }
   }
-  return entries;
 }
 
 /**
@@ -277,7 +282,7 @@ function parseJsonlContent(content: string): TranscriptEntry[] {
  * Incrementally updates running tools, agents, tasks, and last TodoWrite.
  */
 function processEntries(
-  entries: TranscriptEntry[],
+  entries: Iterable<TranscriptEntry>,
   existing: ParsedTranscript,
   sidechain = false
 ): void {

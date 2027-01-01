@@ -2409,9 +2409,13 @@ var SLASH_COMMAND_TAG_RE = /<command-name>([^<]+)<\/command-name>/;
 function isRecord(value) {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
-function parseJsonlContent(content) {
-  const entries = [];
-  for (const line of content.split("\n")) {
+function* parseJsonlContent(content) {
+  let start = 0;
+  while (start < content.length) {
+    const newline = content.indexOf("\n", start);
+    const end = newline < 0 ? content.length : newline;
+    const line = content.slice(start, end);
+    start = end + 1;
     if (!line)
       continue;
     try {
@@ -2431,11 +2435,10 @@ function parseJsonlContent(content) {
           continue;
         }
       }
-      entries.push(entry);
+      yield entry;
     } catch {
     }
   }
-  return entries;
 }
 function processEntries(entries, existing, sidechain = false) {
   for (const entry of entries) {

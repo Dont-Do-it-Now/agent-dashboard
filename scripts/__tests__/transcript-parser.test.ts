@@ -154,6 +154,40 @@ describe('transcript-parser', () => {
       expect((await reloaded.parseTranscript(TEST_FILE))?.turnCount).toBe(3);
     });
 
+    it('retains summary across large sequential CRLF records and final non-newline JSON', async () => {
+      const rows = [];
+      for (let i = 0; i < 120; i++) {
+        rows.push(JSON.stringify({
+          type: 'user', timestamp: new Date(1704067200000 + i * 3000).toISOString(),
+          message: { content: 'prompt ' + i },
+        }));
+        rows.push(JSON.stringify({
+          type: 'assistant', timestamp: new Date(1704067201000 + i * 3000).toISOString(),
+          message: { id: 'response-' + i, content: [{ type: 'text', text: 'synthetic '.repeat(1024) }],
+            usage: { input_tokens: 10, output_tokens: 5 }, stop_reason: 'end_turn' },
+        }));
+        if (i === 59) rows.push('', '{broken json', 'null');
+      }
+      await writeFile(TEST_FILE, rows.join('\r\n'), 'utf8');
+      const { parseTranscript } = await import('../utils/transcript-parser.js');
+      const first = await parseTranscript(TEST_FILE);
+      expect(first?.turnCount).toBe(120);
+      expect(first?.turns.length).toBe(50);
+      expect(first?.turns.at(-1)?.prompt).toBe('prompt 119');
+      expect(first?.sessionConsumedTokens).toBe(1800);
+      await appendFile(TEST_FILE, '\r\n' + JSON.stringify({
+        type: 'user', timestamp: '2024-01-01T01:00:00Z', message: { content: 'new prompt' },
+      }) + '\r\n');
+      const next = await parseTranscript(TEST_FILE);
+      expect(next?.turnCount).toBe(121);
+      expect(next?.turns.length).toBe(50);
+      expect(next?.turns.at(-1)?.prompt).toBe('new prompt');
+      expect(next?.sessionConsumedTokens).toBe(1800);
+      vi.resetModules();
+      const reloaded = await import('../utils/transcript-parser.js');
+      expect((await reloaded.parseTranscript(TEST_FILE))?.turnCount).toBe(121);
+    });
+
     it('should extract sessionName from customTitle field', async () => {
       await writeTranscript([
         { type: 'user', timestamp: '2024-01-01T00:00:00Z', message: { content: 'hello' }, customTitle: 'my-session' },
