@@ -4698,13 +4698,20 @@ async function loadBudgetState() {
   if (budgetCache && budgetCache.date === today) {
     return budgetCache;
   }
-  const fresh = { date: today, dailyTotal: 0, sessions: {} };
+  const fresh = { date: today, dailyTotal: 0, sessions: /* @__PURE__ */ Object.create(null) };
   try {
     const content = await readFile10(BUDGET_FILE, "utf-8");
     const state = JSON.parse(content);
-    if (state.date !== today || !Number.isFinite(state.dailyTotal) || !state.sessions || typeof state.sessions !== "object") {
+    if (state.date !== today || (!Number.isFinite(state.dailyTotal) || state.dailyTotal < 0) || !state.sessions || typeof state.sessions !== "object" || Array.isArray(state.sessions)) {
       return fresh;
     }
+    const sessions = /* @__PURE__ */ Object.create(null);
+    for (const [id, value] of Object.entries(state.sessions)) {
+      if (typeof value === "number" && Number.isFinite(value) && value >= 0) {
+        sessions[id] = value;
+      }
+    }
+    state.sessions = sessions;
     budgetCache = state;
     return state;
   } catch {
@@ -4735,12 +4742,14 @@ async function recordCostAndGetDaily(sessionId, sessionCost) {
 }
 async function recordCostAndGetDailyImpl(sessionId, sessionCost) {
   const state = await loadBudgetState();
+  if (!Number.isFinite(sessionCost) || sessionCost < 0)
+    return state.dailyTotal;
   if (sessionCost <= 0 && !(sessionId in state.sessions)) {
     return state.dailyTotal;
   }
   const lastSeen = state.sessions[sessionId] ?? 0;
   const delta = Math.max(0, sessionCost - lastSeen);
-  if (delta === 0)
+  if (delta === 0 || !Number.isFinite(state.dailyTotal + delta))
     return state.dailyTotal;
   state.dailyTotal += delta;
   state.sessions[sessionId] = sessionCost;

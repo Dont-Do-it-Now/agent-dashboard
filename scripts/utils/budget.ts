@@ -55,7 +55,7 @@ async function loadBudgetState(): Promise<BudgetState> {
     return budgetCache;
   }
 
-  const fresh: BudgetState = { date: today, dailyTotal: 0, sessions: {} };
+  const fresh: BudgetState = { date: today, dailyTotal: 0, sessions: Object.create(null) };
 
   try {
     const content = await readFile(BUDGET_FILE, 'utf-8');
@@ -63,12 +63,21 @@ async function loadBudgetState(): Promise<BudgetState> {
 
     if (
       state.date !== today ||
-      !Number.isFinite(state.dailyTotal) ||
-      !state.sessions || typeof state.sessions !== 'object'
+      (!Number.isFinite(state.dailyTotal) || state.dailyTotal < 0) ||
+      !state.sessions || typeof state.sessions !== 'object' || Array.isArray(state.sessions)
     ) {
       return fresh;
     }
 
+    // JSON can contain malformed values; use a dictionary without inherited
+    // properties so session names like "constructor" remain ordinary keys.
+    const sessions: Record<string, number> = Object.create(null);
+    for (const [id, value] of Object.entries(state.sessions)) {
+      if (typeof value === 'number' && Number.isFinite(value) && value >= 0) {
+        sessions[id] = value;
+      }
+    }
+    state.sessions = sessions;
     budgetCache = state;
     return state;
   } catch {
@@ -121,6 +130,9 @@ async function recordCostAndGetDailyImpl(
 ): Promise<number> {
   const state = await loadBudgetState();
 
+  // Untrusted input must not turn the accumulated total into NaN or Infinity.
+  if (!Number.isFinite(sessionCost) || sessionCost < 0) return state.dailyTotal;
+
   // Skip zero-cost sessions to prevent unbounded map growth
   if (sessionCost <= 0 && !(sessionId in state.sessions)) {
     return state.dailyTotal;
@@ -130,7 +142,7 @@ async function recordCostAndGetDailyImpl(
   const delta = Math.max(0, sessionCost - lastSeen);
 
   // Skip save when nothing changed
-  if (delta === 0) return state.dailyTotal;
+  if (delta === 0 || !Number.isFinite(state.dailyTotal + delta)) return state.dailyTotal;
 
   state.dailyTotal += delta;
   state.sessions[sessionId] = sessionCost;
