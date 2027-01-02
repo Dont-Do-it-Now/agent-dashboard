@@ -27,7 +27,10 @@ function resolvePastedText(
   if (!pastedContents) return display;
   return display.replace(
     /\[Pasted text #(\d+)[^\]]*\]/g,
-    (match, id: string) => pastedContents[id]?.content ?? match
+    (match, id: string) => {
+      const content = pastedContents[id]?.content;
+      return typeof content === 'string' ? content : match;
+    }
   );
 }
 
@@ -83,9 +86,17 @@ export async function getLastUserPrompt(
     const fd = await open(historyPath, 'r');
     try {
       let position = fileStat.size;
-      // Keep an incomplete leading line as bytes so split UTF-8 characters
-      // are decoded only after the complete JSON record is available.
-      let remainder = Buffer.alloc(0);
+      // Retain incomplete leading line segments in reverse order. Large
+      // pasted records can span many chunks; concatenate once, when the
+      // whole record is known, so we never repeatedly copy its suffix.
+      let remainder: Buffer[] = [];
+      const completeLine = (fragment: Buffer): Buffer => {
+        if (remainder.length === 0) return fragment;
+        if (fragment.length) remainder.push(fragment);
+        const line = remainder.length === 1 ? remainder[0] : Buffer.concat(remainder.reverse());
+        remainder = [];
+        return line;
+      };
       // A conventional ASCII session ID must occur verbatim in its JSON
       // record unless it is Unicode-escaped. Skip irrelevant records before
       // decoding or parsing; arbitrary IDs and escapes retain the full parser.
@@ -123,12 +134,11 @@ export async function getLastUserPrompt(
         // The file may have been truncated since stat. Do not cache a
         // partial or zero-filled read as if it were a complete prompt.
         if (bytesRead !== size) return null;
-        const data = remainder.length ? Buffer.concat([buffer, remainder]) : buffer;
-        let end = data.length;
+        let end = buffer.length;
         while (end > 0) {
-          const newline = data.lastIndexOf(0x0a, end - 1);
+          const newline = buffer.lastIndexOf(0x0a, end - 1);
           if (newline < 0) break;
-          const result = parse(data.subarray(newline + 1, end));
+          const result = parse(completeLine(buffer.subarray(newline + 1, end)));
           if (result) {
             cache.results.set(sessionId, result);
             return result;
@@ -137,14 +147,16 @@ export async function getLastUserPrompt(
         }
         // Only byte zero proves this leading fragment is a complete line.
         // At the bounded tail edge, ignore any unknown-prefix fragment.
+        const leading = buffer.subarray(0, end);
         if (start === 0) {
-          const result = parse(data.subarray(0, end));
+          const result = parse(completeLine(leading));
           if (result) {
             cache.results.set(sessionId, result);
             return result;
           }
+        } else if (leading.length) {
+          remainder.push(leading);
         }
-        remainder = data.subarray(0, end);
         position = start;
       }
     } finally {

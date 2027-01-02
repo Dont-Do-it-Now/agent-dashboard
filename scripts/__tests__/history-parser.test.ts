@@ -196,6 +196,72 @@ describe('history-parser', () => {
       expect((await getLastUserPrompt('sess-1'))?.text).toBe(pasted);
     });
 
+    it('assembles a nearly full-tail pasted prompt without repeatedly copying its incomplete prefix', async () => {
+      const pasted = '한글😀'.repeat(22000);
+      const fixture = JSON.stringify({sessionId:'sess-long',display:'[Pasted text #1]',
+        pastedContents:{'1':{content:pasted}},timestamp:'time'});
+      expect(Buffer.byteLength(fixture)).toBeLessThan(256*1024);
+      await writeFile(HISTORY_FILE, fixture);
+      const { getLastUserPrompt } = await import('../utils/history-parser.js');
+      const concat = vi.spyOn(Buffer,'concat');
+      let copied = 0;
+      try {
+        expect((await getLastUserPrompt('sess-long'))?.text).toBe(pasted);
+        copied=concat.mock.calls.reduce((total,[buffers])=>total+buffers.reduce((sum,b)=>sum+b.length,0),0);
+      } finally { concat.mockRestore(); }
+      expect(copied).toBeLessThanOrEqual(Buffer.byteLength(fixture)+16*1024);
+    });
+
+    it('preserves multiline-boundary records and the most recent matching complete prompt', async () => {
+      const entry=(sessionId:string,display:string)=>JSON.stringify({sessionId,display,timestamp:'time'});
+      const expected='한글🙂'.repeat(3400);
+      const records=[entry('sess-1','Older'),entry('other','x'.repeat(20000)),
+        entry('sess-1',expected),entry('other','🚀'.repeat(5000)),entry('other','last')];
+      await writeFile(HISTORY_FILE,records.join('\r\n'));
+      const { getLastUserPrompt } = await import('../utils/history-parser.js');
+      expect((await getLastUserPrompt('sess-1'))?.text).toBe(expected);
+      expect((await getLastUserPrompt('other'))?.text).toBe('last');
+    });
+
+    it('matches the full-record reference at deterministic varied byte and tail boundaries', async () => {
+      const { getLastUserPrompt } = await import('../utils/history-parser.js');
+      let seed=123;
+      const random=()=>{seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed;};
+      for(let fixture=0;fixture<24;fixture++){
+        const wanted='fixture-'+fixture;
+        const records=Array.from({length:12},(_,i)=>{
+          const matching=i%3===0;
+          const text=(i%2?'한글🙂':'a\nx').repeat(random()%3500)+(matching?' target-'+i:'');
+          return {matching,text,line:JSON.stringify({sessionId:matching?wanted:'other',display:text,timestamp:'time'})};
+        });
+        const separator=fixture%2?'\n':'\r\n';
+        const body=records.map(r=>r.line).join(separator)+(fixture%3===0?separator:'');
+        const limit=Math.max(0,Buffer.byteLength(body)-256*1024);
+        let offset=0;
+        let expected:string|null=null;
+        for(const record of records){
+          if(record.matching && (limit===0||offset>limit))expected=record.text.replace(/\s+/g,' ').trim();
+          offset+=Buffer.byteLength(record.line+separator);
+        }
+        await writeFile(HISTORY_FILE,body);
+        expect((await getLastUserPrompt(wanted))?.text??null).toBe(expected);
+      }
+    });
+
+    it('keeps a latest prompt placeholder when malformed pasted metadata cannot be text', async () => {
+      const display='Latest [Pasted text #1] and [Pasted text #2]';
+      await writeFile(HISTORY_FILE,[
+        JSON.stringify({sessionId:'sess-1',display:'Older prompt',timestamp:'old'}),
+        JSON.stringify({sessionId:'sess-1',display,pastedContents:{
+          '1':{content:{toString:null}},'2':{content:'valid text'}
+        },timestamp:'new'})
+      ].join('\n'));
+      const { getLastUserPrompt } = await import('../utils/history-parser.js');
+      expect(await getLastUserPrompt('sess-1')).toEqual({
+        text:'Latest [Pasted text #1] and valid text',timestamp:'new'
+      });
+    });
+
     it('returns null for a prompt beyond the bounded history tail', async () => {
       const entry = (sessionId: string, display: string) =>
         JSON.stringify({ sessionId, display, timestamp: '2024-01-01T10:00:00Z' });

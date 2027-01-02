@@ -5062,7 +5062,10 @@ function resolvePastedText(display, pastedContents) {
     return display;
   return display.replace(
     /\[Pasted text #(\d+)[^\]]*\]/g,
-    (match, id) => pastedContents[id]?.content ?? match
+    (match, id) => {
+      const content = pastedContents[id]?.content;
+      return typeof content === "string" ? content : match;
+    }
   );
 }
 var historyCache = null;
@@ -5090,7 +5093,16 @@ async function getLastUserPrompt(sessionId) {
     const fd = await open4(historyPath, "r");
     try {
       let position = fileStat.size;
-      let remainder = Buffer.alloc(0);
+      let remainder = [];
+      const completeLine = (fragment) => {
+        if (remainder.length === 0)
+          return fragment;
+        if (fragment.length)
+          remainder.push(fragment);
+        const line = remainder.length === 1 ? remainder[0] : Buffer.concat(remainder.reverse());
+        remainder = [];
+        return line;
+      };
       const literalSessionId = sessionId.length > 0 && !/[^A-Za-z0-9_-]/.test(sessionId) ? Buffer.from(sessionId) : null;
       const unicodeEscape = Buffer.from("\\u");
       const parse = (line) => {
@@ -5117,27 +5129,28 @@ async function getLastUserPrompt(sessionId) {
         const { bytesRead } = await fd.read(buffer, 0, size, start);
         if (bytesRead !== size)
           return null;
-        const data = remainder.length ? Buffer.concat([buffer, remainder]) : buffer;
-        let end = data.length;
+        let end = buffer.length;
         while (end > 0) {
-          const newline = data.lastIndexOf(10, end - 1);
+          const newline = buffer.lastIndexOf(10, end - 1);
           if (newline < 0)
             break;
-          const result = parse(data.subarray(newline + 1, end));
+          const result = parse(completeLine(buffer.subarray(newline + 1, end)));
           if (result) {
             cache.results.set(sessionId, result);
             return result;
           }
           end = newline;
         }
+        const leading = buffer.subarray(0, end);
         if (start === 0) {
-          const result = parse(data.subarray(0, end));
+          const result = parse(completeLine(leading));
           if (result) {
             cache.results.set(sessionId, result);
             return result;
           }
+        } else if (leading.length) {
+          remainder.push(leading);
         }
-        remainder = data.subarray(0, end);
         position = start;
       }
     } finally {
