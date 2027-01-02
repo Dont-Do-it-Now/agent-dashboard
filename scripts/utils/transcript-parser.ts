@@ -316,7 +316,8 @@ function processEntries(
     // Extract tool_use blocks
     if (entry.type === 'assistant' && Array.isArray(entry.message?.content)) {
       for (const block of entry.message.content) {
-        if (block.type === 'tool_use' && block.id && block.name) {
+        if (block.type === 'tool_use' && typeof block.id === 'string' && block.id &&
+            typeof block.name === 'string' && block.name) {
           existing.toolUses.set(block.id, {
             name: block.name,
             timestamp: Number.isFinite(at) ? entry.timestamp : undefined,
@@ -416,7 +417,7 @@ function processEntries(
     // Extract tool_result blocks (they come as user messages with tool_result content)
     if (entry.type === 'user' && Array.isArray(entry.message?.content)) {
       for (const block of entry.message.content) {
-        if (block.type === 'tool_result' && block.tool_use_id) {
+        if (block.type === 'tool_result' && typeof block.tool_use_id === 'string' && block.tool_use_id) {
           existing.completedToolCount++;
           existing.runningToolIds.delete(block.tool_use_id);
 
@@ -482,7 +483,8 @@ function trackThread(existing: ParsedTranscript, entry: TranscriptEntry, at: num
   if (entry.type === 'assistant') {
     const model = entry.message?.model;
     if (typeof model === 'string' && model && !model.startsWith('<')) existing.lastModel = model;
-    existing.lastStopReason = entry.message?.stop_reason ?? undefined;
+    const stopReason = entry.message?.stop_reason;
+    existing.lastStopReason = typeof stopReason === 'string' ? stopReason : undefined;
     const turn = existing.turns.at(-1);
     if (turn && Number.isFinite(at)) turn.lastAt = Math.max(turn.lastAt, at);
     return;
@@ -598,7 +600,7 @@ function accountTokens(existing: ParsedTranscript, entry: TranscriptEntry, isMai
       }
     | undefined;
   const msgId = msg?.id;
-  if (!msgId) return;
+  if (typeof msgId !== 'string' || !msgId) return;
 
   // O(1) state: main-thread records of one response are contiguous, so tracking the
   // newest id is enough to dedupe. This state survives incremental reads, so a
@@ -655,7 +657,7 @@ function accountTokens(existing: ParsedTranscript, entry: TranscriptEntry, isMai
  * ParsedTranscript's initialized fields discards older state instead of resuming
  * from a shape the current code does not expect.
  */
-const STATE_SIGNATURE = `${VERSION}:file-identity-v7:${Object.keys(createParsedTranscript()).sort().join(',')}`;
+const STATE_SIGNATURE = `${VERSION}:file-identity-v8:${Object.keys(createParsedTranscript()).sort().join(',')}`;
 
 function stateCachePath(transcriptPath: string): string {
   return fileCachePath(`transcript-${hashToken(transcriptPath)}.json`);
@@ -829,9 +831,9 @@ function retainToolInput(name: string, input: unknown): unknown {
     case 'Edit':
     case 'Write':
     case 'MultiEdit':
-      return { file_path: inp.file_path };
+      return { file_path: typeof inp.file_path === 'string' ? inp.file_path : undefined };
     case 'NotebookEdit':
-      return { notebook_path: inp.notebook_path };
+      return { notebook_path: typeof inp.notebook_path === 'string' ? inp.notebook_path : undefined };
     default:
       return undefined;
   }

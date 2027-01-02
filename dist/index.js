@@ -2487,7 +2487,7 @@ function processEntries(entries, existing, sidechain = false) {
     }
     if (entry.type === "assistant" && Array.isArray(entry.message?.content)) {
       for (const block of entry.message.content) {
-        if (block.type === "tool_use" && block.id && block.name) {
+        if (block.type === "tool_use" && typeof block.id === "string" && block.id && typeof block.name === "string" && block.name) {
           existing.toolUses.set(block.id, {
             name: block.name,
             timestamp: Number.isFinite(at) ? entry.timestamp : void 0,
@@ -2566,7 +2566,7 @@ function processEntries(entries, existing, sidechain = false) {
     }
     if (entry.type === "user" && Array.isArray(entry.message?.content)) {
       for (const block of entry.message.content) {
-        if (block.type === "tool_result" && block.tool_use_id) {
+        if (block.type === "tool_result" && typeof block.tool_use_id === "string" && block.tool_use_id) {
           existing.completedToolCount++;
           existing.runningToolIds.delete(block.tool_use_id);
           if (existing.activeAgentIds.delete(block.tool_use_id)) {
@@ -2617,7 +2617,8 @@ function trackThread(existing, entry, at) {
     const model = entry.message?.model;
     if (typeof model === "string" && model && !model.startsWith("<"))
       existing.lastModel = model;
-    existing.lastStopReason = entry.message?.stop_reason ?? void 0;
+    const stopReason = entry.message?.stop_reason;
+    existing.lastStopReason = typeof stopReason === "string" ? stopReason : void 0;
     const turn2 = existing.turns.at(-1);
     if (turn2 && Number.isFinite(at))
       turn2.lastAt = Math.max(turn2.lastAt, at);
@@ -2690,7 +2691,7 @@ function accountTokens(existing, entry, isMain, t) {
   }
   const msg = entry.message;
   const msgId = msg?.id;
-  if (!msgId)
+  if (typeof msgId !== "string" || !msgId)
     return;
   if (msgId !== existing.lastRequestId) {
     existing.lastRequestId = msgId;
@@ -2727,7 +2728,7 @@ function accountTokens(existing, entry, isMain, t) {
     existing.sessionRequestMs += existing.lastRequestDurationMs;
   }
 }
-var STATE_SIGNATURE = `${VERSION}:file-identity-v7:${Object.keys(createParsedTranscript()).sort().join(",")}`;
+var STATE_SIGNATURE = `${VERSION}:file-identity-v8:${Object.keys(createParsedTranscript()).sort().join(",")}`;
 function stateCachePath(transcriptPath) {
   return fileCachePath(`transcript-${hashToken(transcriptPath)}.json`);
 }
@@ -2857,9 +2858,9 @@ function retainToolInput(name, input) {
     case "Edit":
     case "Write":
     case "MultiEdit":
-      return { file_path: inp.file_path };
+      return { file_path: typeof inp.file_path === "string" ? inp.file_path : void 0 };
     case "NotebookEdit":
-      return { notebook_path: inp.notebook_path };
+      return { notebook_path: typeof inp.notebook_path === "string" ? inp.notebook_path : void 0 };
     default:
       return void 0;
   }

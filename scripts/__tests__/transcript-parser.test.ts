@@ -136,6 +136,49 @@ describe('transcript-parser', () => {
       expect(parsed?.sessionName).toBe('synthetic-title');
     });
 
+    it('ignores malformed tool identities and retains only valid file metadata', async () => {
+      const marker='synthetic-private-shape';
+      const malformed={nested:marker.repeat(2000)};
+      await writeTranscript([
+        {type:'assistant',timestamp:'2026-01-01T00:00:01Z',message:{content:[
+          {type:'tool_use',id:malformed,name:'Read'},
+          {type:'tool_use',id:'bad-name',name:malformed},
+          {type:'tool_use',id:'write',name:'Write',input:{file_path:malformed}},
+          {type:'tool_use',id:'good',name:'Read',input:{file_path:'/fixture/known.txt'}},
+        ]}},
+        {type:'user',timestamp:'2026-01-01T00:00:02Z',message:{content:[
+          {type:'tool_result',tool_use_id:malformed,is_error:true},
+          {type:'tool_result',tool_use_id:123,is_error:true},
+          {type:'tool_result',tool_use_id:'good'},
+        ]}},
+      ]);
+      const {parseTranscript,getRunningTools}=await import('../utils/transcript-parser.js');
+      const parsed=(await parseTranscript(TEST_FILE))!;
+      expect([...parsed.toolUses.keys()]).toEqual(['write']);
+      expect(getRunningTools(parsed).map(x=>x.name)).toEqual(['Write']);
+      expect(parsed.completedToolCount).toBe(1);
+      expect(parsed.toolErrorCount).toBe(0);
+      expect(JSON.stringify([...parsed.toolUses.values()])).not.toContain(marker);
+      vi.resetModules();
+      const reopened=await import('../utils/transcript-parser.js');
+      expect(reopened.getRunningTools((await reopened.parseTranscript(TEST_FILE))!).map(x=>x.name)).toEqual(['Write']);
+    });
+
+    it('does not account tokens or persist nested data for malformed response identities', async () => {
+      const marker='synthetic-private-response';
+      await writeTranscript([
+        {type:'user',timestamp:'2026-01-01T00:00:00Z',message:{content:'fixture'}},
+        {type:'assistant',timestamp:'2026-01-01T00:00:01Z',message:{id:'valid',usage:{input_tokens:10,output_tokens:20},content:[]}},
+        {type:'assistant',timestamp:'2026-01-01T00:00:02Z',message:{id:{secret:marker.repeat(2000)},stop_reason:{secret:marker},usage:{input_tokens:9000,output_tokens:8000},content:[]}},
+      ]);
+      const {parseTranscript}=await import('../utils/transcript-parser.js');
+      const parsed=(await parseTranscript(TEST_FILE))!;
+      expect(parsed.lastRequestId).toBe('valid');
+      expect(parsed.sessionConsumedTokens).toBe(30);
+      expect(parsed.lastStopReason).toBeUndefined();
+      expect(JSON.stringify(parsed)).not.toContain(marker);
+    });
+
     it('advances incremental state once when an appended batch contains null JSON', async () => {
       const first = { type: 'user', timestamp: '2024-01-01T00:00:00Z', message: { content: 'first prompt' } };
       const second = { type: 'user', timestamp: '2024-01-01T00:00:01Z', message: { content: 'second prompt' } };
