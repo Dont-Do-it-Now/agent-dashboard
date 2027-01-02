@@ -2844,14 +2844,14 @@ function extractToolTarget(name, input) {
     case "Write":
     case "Edit":
     case "MultiEdit":
-      return typeof inp.file_path === "string" ? basename2(inp.file_path) : void 0;
+      return typeof inp.file_path === "string" ? terminalLabel(basename2(inp.file_path)) || void 0 : void 0;
     case "NotebookEdit":
-      return typeof inp.notebook_path === "string" ? basename2(inp.notebook_path) : void 0;
+      return typeof inp.notebook_path === "string" ? terminalLabel(basename2(inp.notebook_path)) || void 0 : void 0;
     case "Glob":
     case "Grep":
-      return typeof inp.pattern === "string" ? truncate(inp.pattern, 20) : void 0;
+      return typeof inp.pattern === "string" ? truncate(terminalLabel(inp.pattern), 20) || void 0 : void 0;
     case "Bash":
-      return typeof inp.command === "string" ? truncate(inp.command, 25) : void 0;
+      return typeof inp.command === "string" ? truncate(terminalLabel(inp.command), 25) || void 0 : void 0;
     default:
       return void 0;
   }
@@ -3000,7 +3000,11 @@ var toolActivityWidget = {
         theme.secondary
       );
     }
-    const runningNames = data.running.slice(0, 2).map((r) => r.target ? `${r.name}(${r.target})` : r.name).join(", ");
+    const runningNames = data.running.slice(0, 2).map((r) => {
+      const name = terminalLabel(r.name) || "\u2014";
+      const target = r.target ? terminalLabel(r.target) : "";
+      return target ? `${name}(${target})` : name;
+    }).join(", ");
     const more = data.running.length > 2 ? ` +${data.running.length - 2}` : "";
     return `${colorize(ICON.gear, theme.warning)} ${runningNames}${more} (${data.completed} ${t.widgets.done})`;
   }
@@ -5047,9 +5051,11 @@ async function getLastUserPrompt(sessionId) {
           return null;
         try {
           const entry = JSON.parse(line.toString("utf8"));
-          if (entry.sessionId === sessionId && entry.display?.trim() && entry.timestamp) {
+          const timestamp = entry.timestamp;
+          const hasTimestamp = typeof timestamp === "string" && timestamp.trim() !== "" || typeof timestamp === "number" && Number.isFinite(timestamp);
+          if (entry.sessionId === sessionId && entry.display?.trim() && hasTimestamp) {
             const text = resolvePastedText(entry.display, entry.pastedContents);
-            return { text: text.replace(/\s+/g, " ").trim(), timestamp: entry.timestamp };
+            return { text: text.replace(/\s+/g, " ").trim(), timestamp };
           }
         } catch {
         }
@@ -5106,7 +5112,9 @@ var lastPromptWidget = {
   },
   render(data, _ctx) {
     const theme = getTheme();
-    const timeStr = new Date(data.timestamp).toTimeString().slice(0, 5);
+    const stamp = data.timestamp;
+    const date = typeof stamp === "string" || typeof stamp === "number" ? new Date(stamp) : null;
+    const timeStr = date && Number.isFinite(date.getTime()) ? date.toTimeString().slice(0, 5) : "\u2014";
     const text = stripVTControlCharacters2(data.text).replace(/[\u0000-\u001f\u007f-\u009f]/g, " ").replace(/\s+/g, " ").trim();
     return `${ICON.speech} ${colorize(timeStr, theme.secondary)} ${truncate(text, 60)}`;
   }

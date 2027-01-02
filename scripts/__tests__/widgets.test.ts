@@ -976,6 +976,19 @@ describe('widgets', () => {
       expect(result).toContain('Bash(npm test)');
     });
 
+    it('renders untrusted tool names and targets without terminal controls', () => {
+      const result = toolActivityWidget.render({
+        running: [
+          { name: 'Re\x1b[31mad\x1b[0m', target: '한글\x07file\n.ts', startTime: 0 },
+          { name: 'Bash', target: '\x1b[2J', startTime: 0 },
+        ], completed: 1,
+      }, createContext());
+      expect(result).toContain('Read(한글 file .ts), Bash (1 done)');
+      expect(result).not.toContain('\x1b[2J');
+      expect(result).not.toContain('\x07');
+      expect(result).not.toContain('\n');
+    });
+
     it('should render tool name only when target is absent', () => {
       const ctx = createContext();
       const data = {
@@ -2970,6 +2983,18 @@ describe('widgets', () => {
       const result = lastPromptWidget.render({ text, timestamp: '2024-01-01T12:30:00Z' }, ctx);
       // Trusted widget styling is allowed in the prefix, never in prompt text.
       expect(result.endsWith(expected)).toBe(true);
+    });
+
+    it('shows an unknown time for malformed timestamps without hiding the prompt', () => {
+      for (const timestamp of ['not a date', NaN, { toString: null }]) {
+        const result = lastPromptWidget.render({ text: 'Keep prompt', timestamp } as any, createContext());
+        expect(result).toContain('—');
+        expect(result).toContain('Keep prompt');
+        expect(result).not.toContain('Inval');
+      }
+      const numeric = lastPromptWidget.render({ text: 'Epoch prompt', timestamp: 0 } as any, createContext());
+      expect(numeric).toContain(new Date(0).toTimeString().slice(0, 5));
+      expect(numeric).toContain('Epoch prompt');
     });
 
     it('does not render a broken emoji at the prompt boundary', () => {

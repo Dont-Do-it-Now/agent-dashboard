@@ -24,7 +24,7 @@ import type {
   AgentStatusData,
   TurnRecord,
 } from '../types.js';
-import { truncate } from './formatters.js';
+import { truncate, terminalLabel } from './formatters.js';
 import { fileCachePath, saveFileCache } from './file-cache.js';
 import { hashToken } from './hash.js';
 import { VERSION } from '../version.js';
@@ -827,14 +827,14 @@ export function extractToolTarget(name: string, input: unknown): string | undefi
     case 'Write':
     case 'Edit':
     case 'MultiEdit':
-      return typeof inp.file_path === 'string' ? basename(inp.file_path) : undefined;
+      return typeof inp.file_path === 'string' ? terminalLabel(basename(inp.file_path)) || undefined : undefined;
     case 'NotebookEdit':
-      return typeof inp.notebook_path === 'string' ? basename(inp.notebook_path) : undefined;
+      return typeof inp.notebook_path === 'string' ? terminalLabel(basename(inp.notebook_path)) || undefined : undefined;
     case 'Glob':
     case 'Grep':
-      return typeof inp.pattern === 'string' ? truncate(inp.pattern, 20) : undefined;
+      return typeof inp.pattern === 'string' ? truncate(terminalLabel(inp.pattern), 20) || undefined : undefined;
     case 'Bash':
-      return typeof inp.command === 'string' ? truncate(inp.command, 25) : undefined;
+      return typeof inp.command === 'string' ? truncate(terminalLabel(inp.command), 25) || undefined : undefined;
     default:
       return undefined;
   }

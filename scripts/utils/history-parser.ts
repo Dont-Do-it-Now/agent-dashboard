@@ -100,11 +100,16 @@ export async function getLastUserPrompt(
             sessionId?: string;
             display?: string;
             pastedContents?: Record<string, { content?: string }>;
-            timestamp?: string;
+            timestamp?: unknown;
           };
-          if (entry.sessionId === sessionId && entry.display?.trim() && entry.timestamp) {
+          const timestamp = entry.timestamp;
+          // History may use an ISO string or Unix epoch milliseconds.
+          // Reject other JSON shapes and retain a legitimate numeric zero.
+          const hasTimestamp = (typeof timestamp === 'string' && timestamp.trim() !== '')
+            || (typeof timestamp === 'number' && Number.isFinite(timestamp));
+          if (entry.sessionId === sessionId && entry.display?.trim() && hasTimestamp) {
             const text = resolvePastedText(entry.display, entry.pastedContents);
-            return { text: text.replace(/\s+/g, ' ').trim(), timestamp: entry.timestamp };
+            return { text: text.replace(/\s+/g, ' ').trim(), timestamp };
           }
         } catch { /* skip malformed lines */ }
         return null;

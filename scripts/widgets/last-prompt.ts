@@ -26,7 +26,9 @@ export const lastPromptWidget: Widget<LastPromptData> = {
 
   render(data: LastPromptData, _ctx: WidgetContext): string {
     const theme = getTheme();
-    const timeStr = new Date(data.timestamp).toTimeString().slice(0, 5);
+    const stamp = data.timestamp;
+    const date = typeof stamp === 'string' || typeof stamp === 'number' ? new Date(stamp) : null;
+    const timeStr = date && Number.isFinite(date.getTime()) ? date.toTimeString().slice(0, 5) : '—';
     // Prompt text is user-controlled. Strip terminal escapes before adding
     // trusted widget color, and collapse remaining control characters.
     const text = stripVTControlCharacters(data.text).replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ').replace(/\s+/g, ' ').trim();

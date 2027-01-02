@@ -8,6 +8,7 @@ import type { Widget } from './base.js';
 import type { WidgetContext, ToolActivityData } from '../types.js';
 import { colorize, getTheme } from '../utils/colors.js';
 import { ICON } from '../utils/emoji.js';
+import { terminalLabel } from '../utils/formatters.js';
 import {
   getTranscript,
   getRunningTools,
@@ -41,7 +42,11 @@ export const toolActivityWidget: Widget<ToolActivityData> = {
 
     const runningNames = data.running
       .slice(0, 2)
-      .map((r) => r.target ? `${r.name}(${r.target})` : r.name)
+      .map((r) => {
+        const name = terminalLabel(r.name) || '—';
+        const target = r.target ? terminalLabel(r.target) : '';
+        return target ? `${name}(${target})` : name;
+      })
       .join(', ');
     const more = data.running.length > 2 ? ` +${data.running.length - 2}` : '';
 

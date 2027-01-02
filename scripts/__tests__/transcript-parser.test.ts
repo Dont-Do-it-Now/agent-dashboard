@@ -925,6 +925,15 @@ describe('transcript-parser', () => {
       expect(long).toHaveLength(26); // 25 chars + '…'
     });
 
+    it('sanitizes tool targets before truncating visible command and pattern text', async () => {
+      const { extractToolTarget } = await import('../utils/transcript-parser.js');
+      const cmd = 'abcdefghijklmnopqrstuvwxyz';
+      expect(extractToolTarget('Bash', { command: '\x1b[31m' + cmd + '\x1b[0m' }))
+        .toBe(cmd.slice(0, 25) + '…');
+      expect(extractToolTarget('Grep', { pattern: 'aa\x1b[2Jbb' })).toBe('aabb');
+      expect(extractToolTarget('Read', { file_path: '/fixture/한글\x07file.ts' })).toBe('한글 file.ts');
+    });
+
     it('should return undefined for unknown tools', async () => {
       const { extractToolTarget } = await import('../utils/transcript-parser.js');
       expect(extractToolTarget('Agent', { description: 'do stuff' })).toBeUndefined();

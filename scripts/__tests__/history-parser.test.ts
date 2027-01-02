@@ -90,6 +90,17 @@ describe('history-parser', () => {
       expect(result?.text).toBe('Valid');
     });
 
+    it('preserves numeric epoch timestamps and skips non-scalar timestamp records', async () => {
+      await writeFile(HISTORY_FILE, [
+        JSON.stringify({ sessionId: 'sess-1', display: 'Older', timestamp: '2024-01-01T10:00:00Z' }),
+        JSON.stringify({ sessionId: 'sess-1', display: 'Numeric epoch', timestamp: 0 }),
+        JSON.stringify({ sessionId: 'sess-1', display: 'Bad object', timestamp: { toString: null } }),
+        JSON.stringify({ sessionId: 'sess-1', display: 'Bad boolean', timestamp: true }),
+      ].join('\n'));
+      const { getLastUserPrompt } = await import('../utils/history-parser.js');
+      expect(await getLastUserPrompt('sess-1')).toEqual({ text: 'Numeric epoch', timestamp: 0 });
+    });
+
     it('should resolve [Pasted text] placeholders from pastedContents', async () => {
       await writeFile(HISTORY_FILE, JSON.stringify({
         sessionId: 'sess-1',

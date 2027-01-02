@@ -966,8 +966,8 @@ export interface VimModeData {
 export interface LastPromptData {
   /** Last user prompt text */
   text: string;
-  /** Prompt timestamp (ISO string) */
-  timestamp: string;
+  /** Prompt timestamp (ISO string or Unix epoch milliseconds) */
+  timestamp: string | number;
 }
 
 /**
