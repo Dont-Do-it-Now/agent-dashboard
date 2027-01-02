@@ -3,6 +3,7 @@
  * @covers scripts/utils/formatters.ts
  */
 import { describe, it, expect } from 'vitest';
+import { stripVTControlCharacters } from 'node:util';
 import {
   formatTokens,
   formatCost,
@@ -11,11 +12,26 @@ import {
   parseModelName,
   calculatePercent,
   formatDuration,
-  formatWindowLabel, sparkline, formatElapsed, truncate } from '../utils/formatters.js';
+  formatWindowLabel, sparkline, formatElapsed, truncate, terminalLabel } from '../utils/formatters.js';
 import type { Translations } from '../types.js';
 import { MOCK_TRANSLATIONS } from './fixtures.js';
 
 describe('formatters', () => {
+  it('preserves exact terminal-label behavior for printable and mixed Unicode strings', () => {
+    const alphabet=['a',' ','한','글','😀','é','\u0301','\u2028','\u0007','\r','\n','\x1b[2J','\x9b31m','\x1b]8;;https://example.invalid\x1b\\','\x7f'];
+    let state=18;
+    for(let i=0;i<5000;i++){
+      state=(state*1664525+1013904223)>>>0;
+      const length=state%31;
+      let text='';
+      for(let j=0;j<length;j++){state=(state*1664525+1013904223)>>>0;text+=alphabet[state%alphabet.length];}
+      const expected=stripVTControlCharacters(text).replace(/[\u0000-\u001f\u007f-\u009f]/g,' ').trim();
+      expect(terminalLabel(text)).toBe(expected);
+    }
+    expect(terminalLabel(null)).toBe('');
+    expect(terminalLabel({toString(){throw Error('must not coerce');}})).toBe('');
+  });
+
   describe('truncate Unicode boundaries', () => {
     it('preserves ordinary ASCII and Korean limits', () => {
       expect(truncate('abcdefgh', 4)).toBe('abcd…');

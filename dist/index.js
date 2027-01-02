@@ -1451,7 +1451,12 @@ function osc8Link(url, text) {
     return label;
   }
 }
+var TERMINAL_CONTROL_RE = /[\u0000-\u001f\u007f-\u009f]/;
 function terminalLabel(text) {
+  if (typeof text !== "string")
+    return "";
+  if (!TERMINAL_CONTROL_RE.test(text))
+    return text.trim();
   return stripVTControlCharacters(text).replace(/[\u0000-\u001f\u007f-\u009f]/g, " ").trim();
 }
 var SPARK_BARS = "\u2581\u2582\u2583\u2584\u2585\u2586\u2587\u2588";
@@ -2350,10 +2355,12 @@ function isAgentTool(name) {
   return name === "Agent" || name === "Task";
 }
 function toolLabel(name, target) {
-  return target ? `${name}(${target})` : name;
+  const safeName = terminalLabel(name) || "Tool";
+  const safeTarget = terminalLabel(target);
+  return safeTarget ? `${safeName}(${safeTarget})` : safeName;
 }
 function oneLine(text, max) {
-  return truncate(text.replace(/\s+/g, " ").trim(), max);
+  return truncate(terminalLabel(text).replace(/\s+/g, " ").trim(), max);
 }
 function promptText(content) {
   if (typeof content === "string")
@@ -2716,7 +2723,7 @@ function accountTokens(existing, entry, isMain, t) {
     existing.sessionRequestMs += existing.lastRequestDurationMs;
   }
 }
-var STATE_SIGNATURE = `${VERSION}:file-identity-v4:${Object.keys(createParsedTranscript()).sort().join(",")}`;
+var STATE_SIGNATURE = `${VERSION}:file-identity-v5:${Object.keys(createParsedTranscript()).sort().join(",")}`;
 function stateCachePath(transcriptPath) {
   return fileCachePath(`transcript-${hashToken(transcriptPath)}.json`);
 }
@@ -2999,7 +3006,10 @@ function getActiveSlashCommand(transcript) {
 }
 function extractTodoList(transcript) {
   if (transcript.tasks.size > 0) {
-    return [...transcript.tasks.values()].map((t) => ({ content: t.subject, status: t.status }));
+    const items = [];
+    for (const task of transcript.tasks.values())
+      items.push({ content: task.subject, status: task.status });
+    return items;
   }
   const input = transcript.lastTodoWriteInput;
   if (!isRecord(input) || !Array.isArray(input.todos))
@@ -3062,9 +3072,10 @@ var agentStatusWidget = {
       );
     }
     const activeAgent = data.active[0];
-    const modelSuffix = activeAgent.model ? `(${shortenModelName(activeAgent.model)})` : "";
-    const label = `${activeAgent.name}${modelSuffix}`;
-    const agentText = activeAgent.description ? `${label}: ${truncate(activeAgent.description, 20)}` : label;
+    const model = terminalLabel(activeAgent.model);
+    const modelSuffix = model ? `(${shortenModelName(model)})` : "";
+    const label = `${terminalLabel(activeAgent.name) || "Agent"}${modelSuffix}`;
+    const agentText = activeAgent.description ? `${label}: ${truncate(terminalLabel(activeAgent.description), 20)}` : label;
     const more = data.active.length > 1 ? ` +${data.active.length - 1}` : "";
     return `${colorize(ICON.robot, theme.info)} ${t.widgets.agent}: ${agentText}${more}`;
   }
@@ -3089,7 +3100,7 @@ var todoProgressWidget = {
     const percent = calculatePercent(data.completed, data.total);
     const color = getColorForPercent(100 - percent);
     if (data.current) {
-      const taskName = truncate(data.current.content, 15);
+      const taskName = truncate(terminalLabel(data.current.content), 15);
       return `${colorize("\u2713", theme.safe)} ${taskName} [${data.completed}/${data.total}]`;
     }
     return colorize(
@@ -5326,7 +5337,7 @@ var slashCommandWidget = {
     return getActiveSlashCommand(transcript);
   },
   render(data, _ctx) {
-    return `${colorize(ICON.target, getTheme().warning)} ${data.name}`;
+    return `${colorize(ICON.target, getTheme().warning)} ${terminalLabel(data.name)}`;
   }
 };
 
@@ -5630,7 +5641,7 @@ function clock(ms) {
   return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
 }
 function modelLabel(model) {
-  const { family, version } = parseModelName(model);
+  const { family, version } = parseModelName(terminalLabel(model));
   return version ? `${family} ${version}` : family;
 }
 function displayPath(path6, base) {
@@ -5661,7 +5672,7 @@ function renderTurns(v) {
     const number = transcript.turnCount - (recent.length - 1 - i);
     const elapsed = formatElapsed((isLast && lastRunning ? now : turn.lastAt) - turn.at);
     const marker = isLast && lastRunning ? colorize("\u25B6", theme.accent) : " ";
-    const prompt = colorize(truncate(turn.prompt, PROMPT_CHARS), isLast ? theme.accent : theme.model);
+    const prompt = colorize(truncate(terminalLabel(turn.prompt), PROMPT_CHARS), isLast ? theme.accent : theme.model);
     const meta = [
       elapsed,
       `\u2191${formatTokens(turn.tokensIn)} \u2193${formatTokens(turn.tokensOut)}`,
@@ -5687,20 +5698,21 @@ function renderAgents(v, agents) {
     const elapsed = a.startedAt ? formatElapsed(end - a.startedAt) : "";
     const details = [
       a.model ? modelLabel(a.model) : "",
-      a.description ? `"${truncate(a.description, DESCRIPTION_CHARS)}"` : "",
+      a.description ? `"${truncate(terminalLabel(a.description), DESCRIPTION_CHARS)}"` : "",
       elapsed,
       `${ICON.wrench}${a.tools}`
     ].filter(Boolean).join("  ");
+    const type = terminalLabel(a.type) || "agent";
     if (a.status === "done") {
-      lines.push(dim(v, `\u2713 ${a.type}  ${details}`));
+      lines.push(dim(v, `\u2713 ${type}  ${details}`));
       continue;
     }
     if (a.status === "failed") {
-      lines.push(`${colorize(`\u2717 ${a.endStatus ?? "failed"}`, theme.danger)} ${a.type}  ${colorize(details, theme.secondary)}`);
+      lines.push(`${colorize(`\u2717 ${terminalLabel(a.endStatus) || "failed"}`, theme.danger)} ${type}  ${colorize(details, theme.secondary)}`);
       continue;
     }
-    const tool = a.runningTool ? `  ${colorize(a.runningTool, theme.info)}` : "";
-    lines.push(`${runningMarker(v, a.status === "stale")} ${colorize(a.type, theme.model)}  ${colorize(details, theme.secondary)}${tool}`);
+    const tool = a.runningTool ? `  ${colorize(terminalLabel(a.runningTool), theme.info)}` : "";
+    lines.push(`${runningMarker(v, a.status === "stale")} ${colorize(type, theme.model)}  ${colorize(details, theme.secondary)}${tool}`);
   }
   return lines;
 }
@@ -5745,7 +5757,7 @@ function renderFiles(v, agents) {
       r.agentCount > 0 ? `${r.mainEdits > 0 ? "+" : ""}${r.agentCount} ${t.agentsSuffix}` : ""
     ].filter(Boolean).join(" ");
     const count2 = colorize(`\u270E${r.mainEdits + r.agentEdits}`.padEnd(4), theme.accent);
-    lines.push(`${count2} ${colorize(displayPath(r.path, base), theme.folder)}  ${colorize(source, theme.secondary)}`);
+    lines.push(`${count2} ${colorize(terminalLabel(displayPath(r.path, base)), theme.folder)}  ${colorize(source, theme.secondary)}`);
   }
   if (rows.length > MAX_FILE_LINES)
     lines.push(colorize(`  +${rows.length - MAX_FILE_LINES}`, theme.secondary));
@@ -5758,16 +5770,19 @@ function renderTodos(v) {
   const items = extractTodoList(v.transcript);
   if (items.length === 0)
     return emptyView(v, ICON.clipboard, t.todos, t.emptyTodos);
-  const done = items.filter((i) => i.status === "completed").length;
-  const lines = [header(v, ICON.clipboard, t.todos, `${done}/${items.length}`)];
+  let done = 0;
+  const lines = [""];
   for (const item of items) {
-    if (item.status === "completed")
-      lines.push(dim(v, `\u2713 ${item.content}`));
-    else if (item.status === "in_progress")
-      lines.push(colorize(`\u25B6 ${item.content}`, theme.accent));
+    const content = terminalLabel(item.content);
+    if (item.status === "completed") {
+      done++;
+      lines.push(dim(v, `\u2713 ${content}`));
+    } else if (item.status === "in_progress")
+      lines.push(colorize(`\u25B6 ${content}`, theme.accent));
     else
-      lines.push(`${colorize("\u25CB", theme.secondary)} ${item.content}`);
+      lines.push(`${colorize("\u25CB", theme.secondary)} ${content}`);
   }
+  lines[0] = header(v, ICON.clipboard, t.todos, `${done}/${items.length}`);
   return lines;
 }
 
@@ -5785,7 +5800,7 @@ function renderErrors(v) {
     const marker = DENIED_RE.test(e.message) ? ICON.noEntry : colorize("\u2717", theme.danger);
     const tool = toolLabel(e.tool, e.target);
     lines.push(
-      `${marker} ${colorize(clock(e.at), theme.secondary)}  ${colorize(tool, theme.model)}  ${colorize(truncate(e.message, MESSAGE_CHARS), theme.secondary)}`
+      `${marker} ${colorize(clock(e.at), theme.secondary)}  ${colorize(tool, theme.model)}  ${colorize(truncate(terminalLabel(e.message), MESSAGE_CHARS), theme.secondary)}`
     );
   }
   return lines;
@@ -5804,18 +5819,18 @@ function renderBackground(v) {
   const running = idle ? 0 : tasks.filter((x) => x.status === "running").length;
   const lines = [header(v, ICON.hourglass, t.background, `${running} ${t.running}`, String(tasks.length))];
   for (const task of tasks) {
-    const description = task.description ? `"${truncate(task.description, DESCRIPTION_CHARS2)}"` : "";
+    const description = task.description ? `"${truncate(terminalLabel(task.description), DESCRIPTION_CHARS2)}"` : "";
     const elapsed = formatElapsed((task.endedAt ?? now) - task.startedAt);
     if (task.status === "running") {
       const shown = idle ? "" : `  ${colorize(elapsed, theme.secondary)}`;
       lines.push(`${runningMarker(v, idle)} ${colorize(task.kind, theme.model)}  ${description}${shown}`);
       continue;
     }
-    const summary = task.summary ? `  ${truncate(task.summary, SUMMARY_CHARS)}` : "";
+    const summary = task.summary ? `  ${truncate(terminalLabel(task.summary), SUMMARY_CHARS)}` : "";
     if (task.status === "completed") {
       lines.push(dim(v, `\u2713 ${task.kind}  ${description}  ${elapsed}${summary}`));
     } else {
-      lines.push(`${colorize(`\u2717 ${task.status}`, theme.danger)} ${task.kind}  ${description}  ${colorize(elapsed + summary, theme.secondary)}`);
+      lines.push(`${colorize(`\u2717 ${terminalLabel(task.status)}`, theme.danger)} ${task.kind}  ${description}  ${colorize(elapsed + summary, theme.secondary)}`);
     }
   }
   return lines;

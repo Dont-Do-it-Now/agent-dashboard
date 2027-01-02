@@ -8,7 +8,7 @@ import { relative, isAbsolute, sep } from 'path';
 import { homedir } from 'os';
 import type { ParsedTranscript, Translations, WidgetContext } from '../types.js';
 import { colorize, getTheme, RESET, type ThemeColors } from '../utils/colors.js';
-import { parseModelName } from '../utils/formatters.js';
+import { parseModelName, terminalLabel } from '../utils/formatters.js';
 import { STALE_AFTER_MS } from '../utils/subagents.js';
 
 export interface ViewContext {
@@ -60,7 +60,7 @@ export function clock(ms: number): string {
 
 /** `claude-sonnet-5-5` → `Sonnet 5.5`; unknown ids fall through unchanged. */
 export function modelLabel(model: string): string {
-  const { family, version } = parseModelName(model);
+  const { family, version } = parseModelName(terminalLabel(model));
   return version ? `${family} ${version}` : family;
 }
 

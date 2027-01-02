@@ -6,7 +6,7 @@
 
 import { colorize } from '../utils/colors.js';
 import { ICON } from '../utils/emoji.js';
-import { truncate } from '../utils/formatters.js';
+import { truncate, terminalLabel } from '../utils/formatters.js';
 import { toolLabel } from '../utils/transcript-parser.js';
 import { clock, emptyView, header, type ViewContext } from './shared.js';
 
@@ -24,7 +24,7 @@ export function renderErrors(v: ViewContext): string[] {
     const marker = DENIED_RE.test(e.message) ? ICON.noEntry : colorize('✗', theme.danger);
     const tool = toolLabel(e.tool, e.target);
     lines.push(
-      `${marker} ${colorize(clock(e.at), theme.secondary)}  ${colorize(tool, theme.model)}  ${colorize(truncate(e.message, MESSAGE_CHARS), theme.secondary)}`
+      `${marker} ${colorize(clock(e.at), theme.secondary)}  ${colorize(tool, theme.model)}  ${colorize(truncate(terminalLabel(e.message), MESSAGE_CHARS), theme.secondary)}`
     );
   }
   return lines;

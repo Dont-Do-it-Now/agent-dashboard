@@ -6,7 +6,7 @@
 
 import { colorize } from '../utils/colors.js';
 import { ICON } from '../utils/emoji.js';
-import { formatElapsed, truncate } from '../utils/formatters.js';
+import { formatElapsed, truncate, terminalLabel } from '../utils/formatters.js';
 import { dim, emptyView, header, isSessionIdle, runningMarker, type ViewContext } from './shared.js';
 
 const DESCRIPTION_CHARS = 40;
@@ -24,18 +24,18 @@ export function renderBackground(v: ViewContext): string[] {
   const lines = [header(v, ICON.hourglass, t.background, `${running} ${t.running}`, String(tasks.length))];
 
   for (const task of tasks) {
-    const description = task.description ? `"${truncate(task.description, DESCRIPTION_CHARS)}"` : '';
+    const description = task.description ? `"${truncate(terminalLabel(task.description), DESCRIPTION_CHARS)}"` : '';
     const elapsed = formatElapsed((task.endedAt ?? now) - task.startedAt);
     if (task.status === 'running') {
       const shown = idle ? '' : `  ${colorize(elapsed, theme.secondary)}`;
       lines.push(`${runningMarker(v, idle)} ${colorize(task.kind, theme.model)}  ${description}${shown}`);
       continue;
     }
-    const summary = task.summary ? `  ${truncate(task.summary, SUMMARY_CHARS)}` : '';
+    const summary = task.summary ? `  ${truncate(terminalLabel(task.summary), SUMMARY_CHARS)}` : '';
     if (task.status === 'completed') {
       lines.push(dim(v, `✓ ${task.kind}  ${description}  ${elapsed}${summary}`));
     } else {
-      lines.push(`${colorize(`✗ ${task.status}`, theme.danger)} ${task.kind}  ${description}  ${colorize(elapsed + summary, theme.secondary)}`);
+      lines.push(`${colorize(`✗ ${terminalLabel(task.status)}`, theme.danger)} ${task.kind}  ${description}  ${colorize(elapsed + summary, theme.secondary)}`);
     }
   }
   return lines;

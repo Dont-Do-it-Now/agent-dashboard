@@ -6,7 +6,7 @@
 
 import { colorize } from '../utils/colors.js';
 import { ICON } from '../utils/emoji.js';
-import { formatElapsed, truncate } from '../utils/formatters.js';
+import { formatElapsed, truncate, terminalLabel } from '../utils/formatters.js';
 import type { SubagentInfo } from '../utils/subagents.js';
 import { dim, emptyView, header, modelLabel, runningMarker, type ViewContext } from './shared.js';
 
@@ -24,21 +24,22 @@ export function renderAgents(v: ViewContext, agents: SubagentInfo[]): string[] {
     const elapsed = a.startedAt ? formatElapsed(end - a.startedAt) : '';
     const details = [
       a.model ? modelLabel(a.model) : '',
-      a.description ? `"${truncate(a.description, DESCRIPTION_CHARS)}"` : '',
+      a.description ? `"${truncate(terminalLabel(a.description), DESCRIPTION_CHARS)}"` : '',
       elapsed,
       `${ICON.wrench}${a.tools}`,
     ].filter(Boolean).join('  ');
 
+    const type = terminalLabel(a.type) || 'agent';
     if (a.status === 'done') {
-      lines.push(dim(v, `✓ ${a.type}  ${details}`));
+      lines.push(dim(v, `✓ ${type}  ${details}`));
       continue;
     }
     if (a.status === 'failed') {
-      lines.push(`${colorize(`✗ ${a.endStatus ?? 'failed'}`, theme.danger)} ${a.type}  ${colorize(details, theme.secondary)}`);
+      lines.push(`${colorize(`✗ ${terminalLabel(a.endStatus) || 'failed'}`, theme.danger)} ${type}  ${colorize(details, theme.secondary)}`);
       continue;
     }
-    const tool = a.runningTool ? `  ${colorize(a.runningTool, theme.info)}` : '';
-    lines.push(`${runningMarker(v, a.status === 'stale')} ${colorize(a.type, theme.model)}  ${colorize(details, theme.secondary)}${tool}`);
+    const tool = a.runningTool ? `  ${colorize(terminalLabel(a.runningTool), theme.info)}` : '';
+    lines.push(`${runningMarker(v, a.status === 'stale')} ${colorize(type, theme.model)}  ${colorize(details, theme.secondary)}${tool}`);
   }
   return lines;
 }

@@ -6,7 +6,7 @@
 
 import { colorize } from '../utils/colors.js';
 import { ICON } from '../utils/emoji.js';
-import { formatElapsed, formatTokens, sparkline, truncate } from '../utils/formatters.js';
+import { formatElapsed, formatTokens, sparkline, truncate, terminalLabel } from '../utils/formatters.js';
 import { clock, emptyView, header, isSessionIdle, type ViewContext } from './shared.js';
 
 const MAX_TURN_LINES = 20;
@@ -29,7 +29,7 @@ export function renderTurns(v: ViewContext): string[] {
     const number = transcript.turnCount - (recent.length - 1 - i);
     const elapsed = formatElapsed((isLast && lastRunning ? now : turn.lastAt) - turn.at);
     const marker = isLast && lastRunning ? colorize('▶', theme.accent) : ' ';
-    const prompt = colorize(truncate(turn.prompt, PROMPT_CHARS), isLast ? theme.accent : theme.model);
+    const prompt = colorize(truncate(terminalLabel(turn.prompt), PROMPT_CHARS), isLast ? theme.accent : theme.model);
     const meta = [
       elapsed,
       `↑${formatTokens(turn.tokensIn)} ↓${formatTokens(turn.tokensOut)}`,

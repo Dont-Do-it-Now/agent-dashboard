@@ -168,6 +168,36 @@ describe('renderPaneView', () => {
     expect(strip(await renderPaneView('turns', noPath, NOW))).toBe('Transcript not available yet');
   });
 
+  it('renders hostile synthetic transcript labels as single-line terminal text in every pane', async () => {
+    const clear = '\x1b[2J';
+    await writeJsonl(SESSION, [
+      {type:'user',timestamp:ts(0),message:{content:'prompt '+clear+'한글'}},
+      {type:'assistant',timestamp:ts(1),message:{content:[
+        {type:'tool_use',id:'f',name:'Write',input:{file_path:path.join(PROJECT,'bad'+clear+'file.ts')}},
+        {type:'tool_use',id:'e',name:'Tool'+clear,input:{}},
+        {type:'tool_use',id:'b',name:'Bash',input:{command:'fixture',description:'job '+clear+'한글'}},
+        {type:'tool_use',id:'t',name:'TodoWrite',input:{todos:[{content:'todo '+clear+'한글\r\nnext',status:'pending'}]}},
+      ]}},
+      {type:'user',timestamp:ts(2),message:{content:[
+        {type:'tool_result',tool_use_id:'f',content:'ok'},
+        {type:'tool_result',tool_use_id:'e',content:'failure '+clear+'한글\x07',is_error:true},
+        {type:'tool_result',tool_use_id:'b',content:'Command running in background with ID: bx1.'},
+        {type:'tool_result',tool_use_id:'t',content:'ok'},
+      ]}},
+      {type:'user',timestamp:ts(3),message:{content:'<task-notification><task-id>bx1</task-id><status>failed'+clear+'</status><summary>summary '+clear+'한글</summary></task-notification>'}},
+    ]);
+    await writeFile(path.join(SUB_DIR,'agent-s1.meta.json'),JSON.stringify({agentType:'worker'+clear,description:'agent '+clear+'한글'}));
+    await writeJsonl(path.join(SUB_DIR,'agent-s1.jsonl'),[
+      {isSidechain:true,type:'assistant',timestamp:ts(4),message:{model:'unknown'+clear,content:[]}},
+    ]);
+    for(const [view,visible] of [['turns','prompt 한글'],['files','badfile.ts'],['todos','todo 한글'],
+                                  ['errors','failure 한글'],['bg','job 한글'],['agents','agent 한글']] as const){
+      const output=strip(await render(view));
+      expect.soft(output,view).not.toMatch(/[\x00-\x09\x0b-\x1f\x7f-\x9f]/);
+      expect.soft(output,view).toContain(visible);
+    }
+  });
+
   it('emits no control characters besides SGR color codes', async () => {
     for (const view of ['turns', 'agents', 'files', 'todos', 'errors', 'bg'] as const) {
       const out = strip(await render(view));

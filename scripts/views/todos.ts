@@ -6,6 +6,7 @@
 
 import { colorize } from '../utils/colors.js';
 import { ICON } from '../utils/emoji.js';
+import { terminalLabel } from '../utils/formatters.js';
 import { extractTodoList } from '../utils/transcript-parser.js';
 import { dim, emptyView, header, type ViewContext } from './shared.js';
 
@@ -14,12 +15,17 @@ export function renderTodos(v: ViewContext): string[] {
   const items = extractTodoList(v.transcript);
   if (items.length === 0) return emptyView(v, ICON.clipboard, t.todos, t.emptyTodos);
 
-  const done = items.filter((i) => i.status === 'completed').length;
-  const lines = [header(v, ICON.clipboard, t.todos, `${done}/${items.length}`)];
+  let done = 0;
+  const lines = [''];
   for (const item of items) {
-    if (item.status === 'completed') lines.push(dim(v, `✓ ${item.content}`));
-    else if (item.status === 'in_progress') lines.push(colorize(`▶ ${item.content}`, theme.accent));
-    else lines.push(`${colorize('○', theme.secondary)} ${item.content}`);
+    const content = terminalLabel(item.content);
+    if (item.status === 'completed') {
+      done++;
+      lines.push(dim(v, `✓ ${content}`));
+    }
+    else if (item.status === 'in_progress') lines.push(colorize(`▶ ${content}`, theme.accent));
+    else lines.push(`${colorize('○', theme.secondary)} ${content}`);
   }
+  lines[0] = header(v, ICON.clipboard, t.todos, `${done}/${items.length}`);
   return lines;
 }

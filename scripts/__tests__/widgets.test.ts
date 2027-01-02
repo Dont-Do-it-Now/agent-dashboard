@@ -873,6 +873,14 @@ describe('widgets', () => {
       expect(result).toContain('✓');
     });
 
+    it('sanitizes current todo label before truncation', () => {
+      const data={current:{content:'Fix \x1b[2J한글\x07\r\nnext',status:'pending' as const},completed:1,total:2};
+      const result=todoProgressWidget.render(data,createContext()).replace(/\x1b\[[0-9;]*m/g,'');
+      expect(result).not.toMatch(/[\x00-\x1f\x7f-\x9f]/);
+      expect(result).toContain('Fix 한글');
+      expect(result).toContain('[1/2]');
+    });
+
     it('should truncate long task names', () => {
       const ctx = createContext();
       const data = {
@@ -896,6 +904,14 @@ describe('widgets', () => {
   });
 
   describe('agentStatusWidget', () => {
+    it('sanitizes synthetic agent name, model and description', () => {
+      const data={active:[{name:'worker\x1b[2J', model:'unknown\x1b[2J',description:'agent \x1b[2J한글\r\nnext'}],completed:0};
+      const result=agentStatusWidget.render(data,createContext()).replace(/\x1b\[[0-9;]*m/g,'');
+      expect(result).not.toMatch(/[\x00-\x1f\x7f-\x9f]/);
+      expect(result).toContain('worker(unknown)');
+      expect(result).toContain('agent 한글');
+    });
+
     it('should have correct id and name', () => {
       expect(agentStatusWidget.id).toBe('agentStatus');
       expect(agentStatusWidget.name).toBe('Agent Status');
@@ -3087,6 +3103,12 @@ describe('widgets', () => {
   });
 
   describe('slashCommandWidget', () => {
+    it('renders a synthetic slash-command label without terminal controls', () => {
+      const result=slashCommandWidget.render({name:'/fixture\x1b[2J\x07',startTime:0},createContext()).replace(/\x1b\[[0-9;]*m/g,'');
+      expect(result).not.toMatch(/[\x00-\x1f\x7f-\x9f]/);
+      expect(result).toContain('/fixture');
+    });
+
     it('should have correct id and name', () => {
       expect(slashCommandWidget.id).toBe('slashCommand');
       expect(slashCommandWidget.name).toBe('Slash Command');

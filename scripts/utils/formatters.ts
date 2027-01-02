@@ -247,8 +247,14 @@ export function osc8Link(url: string, text: string): string {
   }
 }
 
+const TERMINAL_CONTROL_RE = /[\u0000-\u001f\u007f-\u009f]/;
+
 /** Plain terminal status text; preserve visible Unicode and ordinary spaces. */
-export function terminalLabel(text: string): string {
+export function terminalLabel(text: unknown): string {
+  if (typeof text !== 'string') return '';
+  // Most local labels are already printable; avoid the sanitizer's second
+  // pass unless a terminal control character is actually present.
+  if (!TERMINAL_CONTROL_RE.test(text)) return text.trim();
   return stripVTControlCharacters(text).replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ').trim();
 }
 

@@ -7,6 +7,7 @@
 import type { TouchedFile } from '../types.js';
 import { colorize } from '../utils/colors.js';
 import { ICON } from '../utils/emoji.js';
+import { terminalLabel } from '../utils/formatters.js';
 import type { SubagentInfo } from '../utils/subagents.js';
 import { displayPath, emptyView, header, type ViewContext } from './shared.js';
 
@@ -59,7 +60,7 @@ export function renderFiles(v: ViewContext, agents: SubagentInfo[]): string[] {
       r.agentCount > 0 ? `${r.mainEdits > 0 ? '+' : ''}${r.agentCount} ${t.agentsSuffix}` : '',
     ].filter(Boolean).join(' ');
     const count = colorize(`✎${r.mainEdits + r.agentEdits}`.padEnd(4), theme.accent);
-    lines.push(`${count} ${colorize(displayPath(r.path, base), theme.folder)}  ${colorize(source, theme.secondary)}`);
+    lines.push(`${count} ${colorize(terminalLabel(displayPath(r.path, base)), theme.folder)}  ${colorize(source, theme.secondary)}`);
   }
   if (rows.length > MAX_FILE_LINES) lines.push(colorize(`  +${rows.length - MAX_FILE_LINES}`, theme.secondary));
   return lines;

@@ -134,11 +134,13 @@ function isAgentTool(name: string): boolean {
 
 /** `Bash(npm test)`, or the bare name when the tool has no target. */
 export function toolLabel(name: string, target?: string): string {
-  return target ? `${name}(${target})` : name;
+  const safeName = terminalLabel(name) || 'Tool';
+  const safeTarget = terminalLabel(target);
+  return safeTarget ? `${safeName}(${safeTarget})` : safeName;
 }
 
 function oneLine(text: string, max: number): string {
-  return truncate(text.replace(/\s+/g, ' ').trim(), max);
+  return truncate(terminalLabel(text).replace(/\s+/g, ' ').trim(), max);
 }
 
 type ContentBlocks = NonNullable<NonNullable<TranscriptEntry['message']>['content']>;
@@ -647,7 +649,7 @@ function accountTokens(existing: ParsedTranscript, entry: TranscriptEntry, isMai
  * ParsedTranscript's initialized fields discards older state instead of resuming
  * from a shape the current code does not expect.
  */
-const STATE_SIGNATURE = `${VERSION}:file-identity-v4:${Object.keys(createParsedTranscript()).sort().join(',')}`;
+const STATE_SIGNATURE = `${VERSION}:file-identity-v5:${Object.keys(createParsedTranscript()).sort().join(',')}`;
 
 function stateCachePath(transcriptPath: string): string {
   return fileCachePath(`transcript-${hashToken(transcriptPath)}.json`);
@@ -1065,7 +1067,9 @@ interface TodoItem {
  */
 export function extractTodoList(transcript: ParsedTranscript): TodoItem[] {
   if (transcript.tasks.size > 0) {
-    return [...transcript.tasks.values()].map((t) => ({ content: t.subject, status: t.status }));
+    const items: TodoItem[] = [];
+    for (const task of transcript.tasks.values()) items.push({ content: task.subject, status: task.status });
+    return items;
   }
   const input = transcript.lastTodoWriteInput;
   if (!isRecord(input) || !Array.isArray(input.todos)) return [];
