@@ -145,6 +145,92 @@ describe('renderPaneView', () => {
     expect(lines.at(-1)).toBe('  +4');
   });
 
+  it('files: keeps the exact stable top 30 across larger merged histories without sorting all rows', async () => {
+    const { renderFiles } = await import('../views/files.js');
+    const { makeViewContext } = await import('../views/shared.js');
+    const { parseTranscript } = await import('../utils/transcript-parser.js');
+    const transcript = (await parseTranscript(SESSION))!;
+    const main = new Map(Array.from({length: 10000}, (_, i) => [
+      path.join(PROJECT, `file-${i}.ts`), Object.freeze({edits: (i * 67) % 31 + 1, lastAt: (i * 73) % 29})
+    ]));
+    const extra = new Map(Array.from({length: 3000}, (_, i) => [
+      path.join(PROJECT, `file-${i+8500}.ts`), Object.freeze({edits: (i * 13) % 31 + 1, lastAt: (i * 17) % 29})
+    ]));
+    transcript.touchedFiles = main;
+    const rows = new Map([...main].map(([name,f])=>[name,{edits:f.edits,lastAt:f.lastAt}]));
+    for (const [name,f] of extra) {
+      const old=rows.get(name);
+      rows.set(name,{edits:(old?.edits??0)+f.edits,lastAt:Math.max(old?.lastAt??0,f.lastAt)});
+    }
+    const expected = [...rows].sort((a,b)=>b[1].edits-a[1].edits || b[1].lastAt-a[1].lastAt).slice(0,30).map(([name])=>path.basename(name));
+    const sort = Array.prototype.sort;
+    let largestSorted = 0;
+    let actual: string[];
+    const spy=vi.spyOn(Array.prototype,'sort').mockImplementation(function (this: unknown[], compare) {
+      if (this.length && typeof this[0]==='object' && this[0]!==null && 'mainEdits' in this[0]) {
+        largestSorted=Math.max(largestSorted,this.length);
+      }
+      return sort.call(this,compare);
+    });
+    try {
+      actual=renderFiles(makeViewContext(ctx(),transcript,NOW),[{id:'synthetic',type:'local',status:'done',tools:0,touchedFiles:extra}]).map(strip);
+    } finally { spy.mockRestore(); }
+    expect(actual[0]).toContain('Files · 11500');
+    expect(actual.slice(1,31).map(line=>line.match(/file-\d+\.ts/)?.[0])).toEqual(expected);
+    expect(actual.at(-1)).toBe('  +11470');
+    expect(largestSorted).toBeLessThanOrEqual(128);
+  });
+
+  it('files: preserves insertion order for tied main-only and agent-only rows at the cutoff', async () => {
+    const { renderFiles } = await import('../views/files.js');
+    const { makeViewContext } = await import('../views/shared.js');
+    const { parseTranscript } = await import('../utils/transcript-parser.js');
+    const transcript = (await parseTranscript(SESSION))!;
+    for (const count of [0, 30, 31, 128, 129, 200]) {
+      const files = new Map(Array.from({length: count}, (_, i)=>[
+        path.join(PROJECT, `fixture-${i}.ts`),Object.freeze({edits:1,lastAt:0})
+      ]));
+      const agent = {id:'synthetic',type:'local',status:'done' as const,tools:0,touchedFiles:files};
+      for (const agentOnly of [false,true]) {
+        transcript.touchedFiles = agentOnly ? new Map() : files;
+        const result=renderFiles(makeViewContext(ctx(),transcript,NOW),agentOnly?[agent]:[]).map(strip);
+        if (!count) {
+          expect(result.join(' ')).toContain('No files');
+          continue;
+        }
+        expect(result[0]).toContain(`Files · ${count}`);
+        expect(result.slice(1,1+Math.min(30,count)).map(line=>line.match(/fixture-\d+\.ts/)?.[0]))
+          .toEqual(Array.from({length:Math.min(30,count)},(_,i)=>`fixture-${i}.ts`));
+        expect(result[1]).toContain(agentOnly?'1 agents':'main');
+        if(count>30) expect(result.at(-1)).toBe(`  +${count-30}`);
+        expect(files.size).toBe(count);
+      }
+    }
+  });
+
+  it('files: main-only history avoids allocating a second full file map', async () => {
+    const { renderFiles } = await import('../views/files.js');
+    const { makeViewContext } = await import('../views/shared.js');
+    const { parseTranscript } = await import('../utils/transcript-parser.js');
+    const transcript = (await parseTranscript(SESSION))!;
+    transcript.touchedFiles = new Map(Array.from({length:5000},(_,i)=>[
+      path.join(PROJECT,`file-${i}.ts`),{edits:1,lastAt:i}
+    ]));
+    const set=Map.prototype.set;
+    let copied=0;
+    let actual: string[];
+    const spy=vi.spyOn(Map.prototype,'set').mockImplementation(function(this: Map<unknown, unknown>, key, value) {
+      if(value && typeof value==='object' && 'mainEdits' in value) copied++;
+      return set.call(this,key,value);
+    });
+    try {
+      actual=renderFiles(makeViewContext(ctx(),transcript,NOW),[]).map(strip);
+    } finally { spy.mockRestore(); }
+    expect(actual[0]).toContain('Files · 5000');
+    expect(actual[1]).toContain('file-4999.ts');
+    expect(copied).toBe(0);
+  });
+
   it('todos: every item with its state', async () => {
     expect(strip(await render('todos')).split('\n')).toEqual(['📋️ Todos · 1/3', '✓ plan', '▶ build', '○ ship']);
   });
