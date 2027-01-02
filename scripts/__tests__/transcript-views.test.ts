@@ -212,6 +212,23 @@ describe('transcript views state', () => {
       expect(r.toolErrors).toEqual([{ at: Date.parse(ts(1)), tool: 'Bash', target: 'npm test', message: 'Exit code 1' }]);
     });
 
+    it('counts all failed main-thread result records across capped retention and persisted append', async () => {
+      const entries = Array.from({length:35}, (_, i) => user(i, [toolResult(`err${i}`, `failure ${i}`, true)]));
+      const first=await parse(entries);
+      expect(first.toolErrorCount).toBe(35);
+      expect(first.toolErrors).toHaveLength(30);
+      await appendFile(TEST_FILE, JSON.stringify(user(36, [toolResult('ok','success')]))+'\n'+
+        JSON.stringify(user(37,[toolResult('ignored','sidechain failure',true)],{isSidechain:true}))+'\n'+
+        JSON.stringify(user(38,[toolResult('latest','latest failure',true)]))+'\n');
+      vi.resetModules();
+      const {parseTranscript}=await import('../utils/transcript-parser.js');
+      const next=(await parseTranscript(TEST_FILE))!;
+      expect(next.toolErrorCount).toBe(36);
+      expect(next.toolErrors).toHaveLength(30);
+      expect(next.toolErrors.at(-1)?.message).toBe('latest failure');
+      expect((await parseTranscript(TEST_FILE))?.toolErrorCount).toBe(36);
+    });
+
     it('keeps only the last MAX_TOOL_ERRORS', async () => {
       const { MAX_TOOL_ERRORS } = await import('../utils/transcript-parser.js');
       const entries = Array.from({ length: MAX_TOOL_ERRORS + 3 }, (_, i) => [

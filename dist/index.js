@@ -2331,6 +2331,7 @@ function createParsedTranscript() {
     turnCount: 0,
     touchedFiles: /* @__PURE__ */ new Map(),
     toolErrors: [],
+    toolErrorCount: 0,
     backgroundTasks: /* @__PURE__ */ new Map()
   };
 }
@@ -2506,12 +2507,9 @@ function processEntries(entries, existing, sidechain = false) {
           if (block.name === "TaskCreate") {
             const input = block.input;
             if (typeof input?.subject === "string" && input.subject && (input.status == null || typeof input.status === "string")) {
-              const seqId = String(existing.nextTaskId);
-              existing.nextTaskId++;
               existing.pendingTaskCreates.set(block.id, {
                 subject: input.subject,
-                status: normalizeTaskStatus(input.status || "pending"),
-                seqId
+                status: normalizeTaskStatus(input.status || "pending")
               });
             }
           } else if (block.name === "TaskUpdate") {
@@ -2583,20 +2581,25 @@ function processEntries(entries, existing, sidechain = false) {
             trackToolResult(existing, block, tool, Number.isFinite(at) ? at : Date.now());
           const pendingCreate = existing.pendingTaskCreates.get(block.tool_use_id);
           if (pendingCreate) {
-            existing.tasks.set(pendingCreate.seqId, {
-              subject: pendingCreate.subject,
-              status: pendingCreate.status
-            });
+            if (!block.is_error) {
+              const seqId = String(existing.nextTaskId++);
+              existing.tasks.set(seqId, {
+                subject: pendingCreate.subject,
+                status: pendingCreate.status
+              });
+            }
             existing.pendingTaskCreates.delete(block.tool_use_id);
           }
           const pendingUpdate = existing.pendingTaskUpdates.get(block.tool_use_id);
           if (pendingUpdate) {
-            const task = existing.tasks.get(pendingUpdate.taskId);
-            if (task) {
-              if (pendingUpdate.status)
-                task.status = normalizeTaskStatus(pendingUpdate.status);
-              if (pendingUpdate.subject)
-                task.subject = pendingUpdate.subject;
+            if (!block.is_error) {
+              const task = existing.tasks.get(pendingUpdate.taskId);
+              if (task) {
+                if (pendingUpdate.status)
+                  task.status = normalizeTaskStatus(pendingUpdate.status);
+                if (pendingUpdate.subject)
+                  task.subject = pendingUpdate.subject;
+              }
             }
             existing.pendingTaskUpdates.delete(block.tool_use_id);
           }
@@ -2637,6 +2640,7 @@ function trackThread(existing, entry, at) {
 }
 function trackToolResult(existing, block, tool, at) {
   if (block.is_error) {
+    existing.toolErrorCount++;
     pushCapped(
       existing.toolErrors,
       { at, tool: tool?.name ?? "Tool", target: tool?.target, message: errorMessage(toolResultText(block.content)) },
@@ -2723,7 +2727,7 @@ function accountTokens(existing, entry, isMain, t) {
     existing.sessionRequestMs += existing.lastRequestDurationMs;
   }
 }
-var STATE_SIGNATURE = `${VERSION}:file-identity-v6:${Object.keys(createParsedTranscript()).sort().join(",")}`;
+var STATE_SIGNATURE = `${VERSION}:file-identity-v7:${Object.keys(createParsedTranscript()).sort().join(",")}`;
 function stateCachePath(transcriptPath) {
   return fileCachePath(`transcript-${hashToken(transcriptPath)}.json`);
 }
@@ -5890,14 +5894,19 @@ function renderErrors(v) {
   const errors = v.transcript.toolErrors;
   if (errors.length === 0)
     return emptyView(v, ICON.warning, t.errors, t.emptyErrors);
-  const lines = [header(v, ICON.warning, t.errors, String(errors.length))];
-  for (const e of errors.slice(-MAX_ERROR_LINES).reverse()) {
+  const total = Math.max(errors.length, v.transcript.toolErrorCount ?? errors.length);
+  const recent = errors.slice(-MAX_ERROR_LINES).reverse();
+  const lines = [header(v, ICON.warning, t.errors, String(total))];
+  for (const e of recent) {
     const marker = DENIED_RE.test(e.message) ? ICON.noEntry : colorize("\u2717", theme.danger);
     const tool = toolLabel(e.tool, e.target);
     lines.push(
       `${marker} ${colorize(clock(e.at), theme.secondary)}  ${colorize(tool, theme.model)}  ${colorize(truncate(terminalLabel(e.message), MESSAGE_CHARS), theme.secondary)}`
     );
   }
+  const omitted = total - recent.length;
+  if (omitted > 0)
+    lines.push(dim(v, `  +${omitted}`));
   return lines;
 }
 

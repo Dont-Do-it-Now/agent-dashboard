@@ -260,6 +260,18 @@ describe('renderPaneView', () => {
     expect(strip(await render('errors'))).toMatch(/✗ \d\d:\d\d {2}Bash\(npm test\) {2}Exit code 1$/m);
   });
 
+  it('errors: reports full failed-result count and exact omitted rows beyond retention cap', async () => {
+    await writeJsonl(SESSION, Array.from({length:38}, (_, i) => ({
+      type:'user', timestamp:ts(i), message:{content:[{type:'tool_result',tool_use_id:`failure-${i}`,content:`synthetic failure ${i}`,is_error:true}]}
+    })));
+    const lines=strip(await render('errors')).split('\n');
+    expect(lines[0]).toContain('Errors · 38');
+    expect(lines).toHaveLength(17);
+    expect(lines[1]).toContain('synthetic failure 37');
+    expect(lines[15]).toContain('synthetic failure 23');
+    expect(lines[16]).toBe('  +23');
+  });
+
   it('bg: a running job, then stale once the session is quiet', async () => {
     expect(strip(await render('bg', Date.parse(ts(30))))).toContain('▶ bash  "Watch CI"  28s');
     const quiet = strip(await render('bg', NOW + 60 * 60_000));

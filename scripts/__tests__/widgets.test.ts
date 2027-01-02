@@ -157,6 +157,7 @@ function createTranscript(overrides: Partial<ParsedTranscript> = {}): ParsedTran
     turnCount: 0,
     touchedFiles: new Map(),
     toolErrors: [],
+    toolErrorCount: 0,
     backgroundTasks: new Map(),
     ...overrides,
   };

@@ -99,6 +99,7 @@ function createParsedTranscript(): ParsedTranscript {
     turnCount: 0,
     touchedFiles: new Map(),
     toolErrors: [],
+    toolErrorCount: 0,
     backgroundTasks: new Map(),
   };
 }
@@ -340,12 +341,9 @@ function processEntries(
             const input = block.input as { subject?: string; status?: string } | undefined;
             if (typeof input?.subject === 'string' && input.subject &&
                 (input.status == null || typeof input.status === 'string')) {
-              const seqId = String(existing.nextTaskId);
-              existing.nextTaskId++;
               existing.pendingTaskCreates.set(block.id, {
                 subject: input.subject,
                 status: normalizeTaskStatus(input.status || 'pending'),
-                seqId,
               });
             }
           } else if (block.name === 'TaskUpdate') {
@@ -436,23 +434,30 @@ function processEntries(
 
           if (isMain) trackToolResult(existing, block, tool, Number.isFinite(at) ? at : Date.now());
 
-          // Apply pending TaskCreate on result
+          // Successful results alone establish task state. Failed creation
+          // attempts must not consume an inferred sequential task ID.
           const pendingCreate = existing.pendingTaskCreates.get(block.tool_use_id);
           if (pendingCreate) {
-            existing.tasks.set(pendingCreate.seqId, {
-              subject: pendingCreate.subject,
-              status: pendingCreate.status,
-            });
+            if (!block.is_error) {
+              const seqId = String(existing.nextTaskId++);
+              existing.tasks.set(seqId, {
+                subject: pendingCreate.subject,
+                status: pendingCreate.status,
+              });
+            }
             existing.pendingTaskCreates.delete(block.tool_use_id);
           }
 
-          // Apply pending TaskUpdate on result
+          // A failed update also clears its pending record, but does not
+          // replace the last observed successful task label or status.
           const pendingUpdate = existing.pendingTaskUpdates.get(block.tool_use_id);
           if (pendingUpdate) {
-            const task = existing.tasks.get(pendingUpdate.taskId);
-            if (task) {
-              if (pendingUpdate.status) task.status = normalizeTaskStatus(pendingUpdate.status);
-              if (pendingUpdate.subject) task.subject = pendingUpdate.subject;
+            if (!block.is_error) {
+              const task = existing.tasks.get(pendingUpdate.taskId);
+              if (task) {
+                if (pendingUpdate.status) task.status = normalizeTaskStatus(pendingUpdate.status);
+                if (pendingUpdate.subject) task.subject = pendingUpdate.subject;
+              }
             }
             existing.pendingTaskUpdates.delete(block.tool_use_id);
           }
@@ -510,6 +515,7 @@ function trackToolResult(
 ): void {
   // The result text is read only where it matters: most results are Read/Grep output.
   if (block.is_error) {
+    existing.toolErrorCount++;
     pushCapped(
       existing.toolErrors,
       { at, tool: tool?.name ?? 'Tool', target: tool?.target, message: errorMessage(toolResultText(block.content)) },
@@ -649,7 +655,7 @@ function accountTokens(existing: ParsedTranscript, entry: TranscriptEntry, isMai
  * ParsedTranscript's initialized fields discards older state instead of resuming
  * from a shape the current code does not expect.
  */
-const STATE_SIGNATURE = `${VERSION}:file-identity-v6:${Object.keys(createParsedTranscript()).sort().join(',')}`;
+const STATE_SIGNATURE = `${VERSION}:file-identity-v7:${Object.keys(createParsedTranscript()).sort().join(',')}`;
 
 function stateCachePath(transcriptPath: string): string {
   return fileCachePath(`transcript-${hashToken(transcriptPath)}.json`);

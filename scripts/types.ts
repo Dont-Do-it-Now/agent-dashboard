@@ -1119,10 +1119,10 @@ export interface ParsedTranscript {
   completedAgentCount: number;
   /** Tasks from TaskCreate/TaskUpdate, keyed by sequential ID */
   tasks: Map<string, { subject: string; status: string }>;
-  /** Next sequential task ID for TaskCreate */
+  /** Next inferred sequential task ID for successful TaskCreate results */
   nextTaskId: number;
   /** Pending TaskCreate tool_use IDs that haven't received results yet */
-  pendingTaskCreates: Map<string, { subject: string; status: string; seqId: string }>;
+  pendingTaskCreates: Map<string, { subject: string; status: string }>;
   /** Pending TaskUpdate tool_use IDs */
   pendingTaskUpdates: Map<string, { taskId: string; status?: string; subject?: string }>;
   /** Slash command name + start time, cleared when a plain user message arrives */
@@ -1164,6 +1164,8 @@ export interface ParsedTranscript {
   touchedFiles: Map<string, TouchedFile>;
   /** Failed tool results, oldest first, capped at MAX_TOOL_ERRORS */
   toolErrors: ToolErrorRecord[];
+  /** All failed main-thread result records, including those dropped by the cap */
+  toolErrorCount: number;
   /** Background jobs (run_in_background Bash, async agents), keyed by task id */
   backgroundTasks: Map<string, BackgroundTask>;
   /** Timestamp of the newest entry; a subagent's last activity */

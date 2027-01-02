@@ -373,6 +373,30 @@ describe('transcript-parser', () => {
       expect(progress?.current?.status).toBe('in_progress');
     });
 
+    it('does not fabricate task state on failed create/update, and successful creates remain sequential', async () => {
+      const use = (id:string,name:string,input:object) => ({type:'assistant',message:{content:[{type:'tool_use',id,name,input}]}});
+      const result = (id:string,fail=false) => ({type:'user',message:{content:[{type:'tool_result',tool_use_id:id,is_error:fail}]}});
+      await writeTranscript([
+        use('a','TaskCreate',{subject:'Task A',status:'pending'}), result('a'),
+        use('bad-create','TaskCreate',{subject:'Not created',status:'completed'}), result('bad-create',true),
+        use('bad-update','TaskUpdate',{taskId:'1',subject:'Not renamed',status:'completed'}), result('bad-update',true),
+        use('b','TaskCreate',{subject:'Task B',status:'pending'}), result('b'),
+        use('good-update','TaskUpdate',{taskId:'2',status:'in_progress'}), result('good-update'),
+      ]);
+      const first=await import('../utils/transcript-parser.js');
+      const parsed=(await first.parseTranscript(TEST_FILE))!;
+      expect([...parsed.tasks]).toEqual([['1',{subject:'Task A',status:'pending'}],['2',{subject:'Task B',status:'in_progress'}]]);
+      expect(first.extractTaskProgress(parsed)).toEqual({current:{content:'Task A',status:'pending'},completed:0,total:2});
+      expect(parsed.pendingTaskCreates.size).toBe(0);
+      expect(parsed.pendingTaskUpdates.size).toBe(0);
+      expect(parsed.nextTaskId).toBe(3);
+      vi.resetModules();
+      const reopened=await import('../utils/transcript-parser.js');
+      expect(reopened.extractTodoList((await reopened.parseTranscript(TEST_FILE))!)).toEqual([
+        {content:'Task A',status:'pending'}, {content:'Task B',status:'in_progress'},
+      ]);
+    });
+
     it('should normalize variant statuses in TodoWrite', async () => {
       await writeTranscript([
         {
