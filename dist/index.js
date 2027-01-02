@@ -2723,7 +2723,7 @@ function accountTokens(existing, entry, isMain, t) {
     existing.sessionRequestMs += existing.lastRequestDurationMs;
   }
 }
-var STATE_SIGNATURE = `${VERSION}:file-identity-v5:${Object.keys(createParsedTranscript()).sort().join(",")}`;
+var STATE_SIGNATURE = `${VERSION}:file-identity-v6:${Object.keys(createParsedTranscript()).sort().join(",")}`;
 function stateCachePath(transcriptPath) {
   return fileCachePath(`transcript-${hashToken(transcriptPath)}.json`);
 }
@@ -2840,7 +2840,11 @@ function retainToolInput(name, input) {
   switch (name) {
     case "Agent":
     case "Task":
-      return { description: inp.description, subagent_type: inp.subagent_type, model: inp.model };
+      return {
+        description: typeof inp.description === "string" ? inp.description : void 0,
+        subagent_type: typeof inp.subagent_type === "string" ? inp.subagent_type : void 0,
+        model: typeof inp.model === "string" ? inp.model : void 0
+      };
     case "TodoWrite":
       return { todos: Array.isArray(inp.todos) ? normalizedTodoList(inp.todos) : void 0 };
     case "Bash":
@@ -2971,16 +2975,22 @@ async function getTranscript(ctx) {
 }
 function extractAgentStatus(transcript) {
   const active = [];
+  if (transcript.activeAgentIds.size === 0)
+    return { active, completed: transcript.completedAgentCount };
+  const displayEnv = transcript.activeAgentIds.size === 1 ? process.env : {
+    CLAUDE_CODE_SUBAGENT_MODEL: process.env.CLAUDE_CODE_SUBAGENT_MODEL,
+    CLAUDE_CODE_SUBAGENT_MODEL_FORCE: process.env.CLAUDE_CODE_SUBAGENT_MODEL_FORCE
+  };
   for (const id of transcript.activeAgentIds) {
     const tool = transcript.toolUses.get(id);
     if (!tool)
       continue;
     const input = tool.input;
-    const subagentType = input?.subagent_type;
+    const subagentType = typeof input?.subagent_type === "string" ? input.subagent_type : void 0;
     active.push({
       name: subagentType || "Agent",
-      description: input?.description,
-      model: resolveSubagentModel(subagentType, input?.model)
+      description: typeof input?.description === "string" ? input.description : void 0,
+      model: resolveSubagentModel(subagentType, typeof input?.model === "string" ? input.model : void 0, displayEnv)
     });
   }
   return { active, completed: transcript.completedAgentCount };

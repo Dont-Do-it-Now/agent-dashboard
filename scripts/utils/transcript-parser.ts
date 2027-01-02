@@ -649,7 +649,7 @@ function accountTokens(existing: ParsedTranscript, entry: TranscriptEntry, isMai
  * ParsedTranscript's initialized fields discards older state instead of resuming
  * from a shape the current code does not expect.
  */
-const STATE_SIGNATURE = `${VERSION}:file-identity-v5:${Object.keys(createParsedTranscript()).sort().join(',')}`;
+const STATE_SIGNATURE = `${VERSION}:file-identity-v6:${Object.keys(createParsedTranscript()).sort().join(',')}`;
 
 function stateCachePath(transcriptPath: string): string {
   return fileCachePath(`transcript-${hashToken(transcriptPath)}.json`);
@@ -810,7 +810,11 @@ function retainToolInput(name: string, input: unknown): unknown {
   switch (name) {
     case 'Agent':
     case 'Task':
-      return { description: inp.description, subagent_type: inp.subagent_type, model: inp.model };
+      return {
+        description: typeof inp.description === 'string' ? inp.description : undefined,
+        subagent_type: typeof inp.subagent_type === 'string' ? inp.subagent_type : undefined,
+        model: typeof inp.model === 'string' ? inp.model : undefined,
+      };
     case 'TodoWrite':
       return { todos: Array.isArray(inp.todos) ? normalizedTodoList(inp.todos) : undefined };
     case 'Bash':
@@ -991,21 +995,28 @@ export function extractAgentStatus(
   transcript: ParsedTranscript
 ): AgentStatusData {
   const active: AgentStatusData['active'] = [];
+  if (transcript.activeAgentIds.size === 0) return { active, completed: transcript.completedAgentCount };
+  // These are display-only labels. Read both process environment values once per
+  // synchronous extraction instead of querying them for every recorded agent.
+  const displayEnv = transcript.activeAgentIds.size === 1 ? process.env : {
+    CLAUDE_CODE_SUBAGENT_MODEL: process.env.CLAUDE_CODE_SUBAGENT_MODEL,
+    CLAUDE_CODE_SUBAGENT_MODEL_FORCE: process.env.CLAUDE_CODE_SUBAGENT_MODEL_FORCE,
+  };
 
   for (const id of transcript.activeAgentIds) {
     const tool = transcript.toolUses.get(id);
     if (!tool) continue;
     const input = tool.input as {
-      description?: string;
-      subagent_type?: string;
-      /** Per-invocation model override passed to the Agent tool */
-      model?: string;
+      description?: unknown;
+      subagent_type?: unknown;
+      /** Per-invocation model label recorded in the transcript */
+      model?: unknown;
     } | undefined;
-    const subagentType = input?.subagent_type;
+    const subagentType = typeof input?.subagent_type === 'string' ? input.subagent_type : undefined;
     active.push({
       name: subagentType || 'Agent',
-      description: input?.description,
-      model: resolveSubagentModel(subagentType, input?.model),
+      description: typeof input?.description === 'string' ? input.description : undefined,
+      model: resolveSubagentModel(subagentType, typeof input?.model === 'string' ? input.model : undefined, displayEnv),
     });
   }
 

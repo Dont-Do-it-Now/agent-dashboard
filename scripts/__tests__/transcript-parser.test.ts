@@ -850,6 +850,63 @@ describe('transcript-parser', () => {
       expect(status.active[0].description).toBe('Planning implementation');
     });
 
+    it('keeps valid agent status visible beside malformed local metadata', async () => {
+      const oversized = { nested: 'x'.repeat(8192) };
+      await writeTranscript([{
+        type: 'assistant',
+        message: { content: [
+          { type: 'tool_use', id: 'bad', name: 'Agent',
+            input: { subagent_type: oversized, description: [oversized], model: oversized } },
+          { type: 'tool_use', id: 'good', name: 'Task',
+            input: { subagent_type: 'Explore', description: 'Inspect', model: 'haiku' } },
+          { type: 'tool_use', id: 'partial', name: 'Task',
+            input: { subagent_type: 'Plan', description: false, model: 3 } },
+        ] },
+      }]);
+      const { parseTranscript, extractAgentStatus } = await import('../utils/transcript-parser.js');
+      const transcript = (await parseTranscript(TEST_FILE))!;
+      expect(extractAgentStatus(transcript).active).toEqual([
+        { name: 'Agent', description: undefined, model: undefined },
+        { name: 'Explore', description: 'Inspect', model: 'haiku' },
+        { name: 'Plan', description: undefined, model: undefined },
+      ]);
+      expect(JSON.stringify(transcript.toolUses.get('bad')?.input)).toBe('{}');
+      expect(JSON.stringify(transcript.toolUses.get('partial')?.input)).toBe('{"subagent_type":"Plan"}');
+    });
+
+    it('does not crash when older in-memory display metadata is malformed', async () => {
+      await writeTranscript([{ type: 'assistant', message: { content: [
+        { type: 'tool_use', id: 'legacy', name: 'Agent', input: { subagent_type: 'Explore' } },
+      ] } }]);
+      const { parseTranscript, extractAgentStatus } = await import('../utils/transcript-parser.js');
+      const transcript = (await parseTranscript(TEST_FILE))!;
+      transcript.toolUses.get('legacy')!.input = { subagent_type: {}, description: 12, model: [] };
+      expect(extractAgentStatus(transcript).active).toEqual([
+        { name: 'Agent', description: undefined, model: undefined },
+      ]);
+    });
+
+    it('refreshes the display model hints across extractions without changing recorded metadata', async () => {
+      await writeTranscript([{ type: 'assistant', message: { content: [
+        { type: 'tool_use', id: 'a', name: 'Agent', input: { subagent_type: 'general-purpose' } },
+        { type: 'tool_use', id: 'b', name: 'Agent', input: { subagent_type: 'Explore', model: 'haiku' } },
+        { type: 'tool_use', id: 'c', name: 'Agent', input: { subagent_type: 'fork', model: 'haiku' } },
+      ] } }]);
+      const { parseTranscript, extractAgentStatus } = await import('../utils/transcript-parser.js');
+      const transcript = (await parseTranscript(TEST_FILE))!;
+      try {
+        vi.stubEnv('CLAUDE_CODE_SUBAGENT_MODEL', 'sonnet');
+        vi.stubEnv('CLAUDE_CODE_SUBAGENT_MODEL_FORCE', '0');
+        expect(extractAgentStatus(transcript).active.map(a => a.model)).toEqual(['sonnet', 'haiku', undefined]);
+        vi.stubEnv('CLAUDE_CODE_SUBAGENT_MODEL', 'opus');
+        vi.stubEnv('CLAUDE_CODE_SUBAGENT_MODEL_FORCE', '1');
+        expect(extractAgentStatus(transcript).active.map(a => a.model)).toEqual(['opus', 'haiku', undefined]);
+        expect(transcript.toolUses.get('b')?.input).toMatchObject({ model: 'haiku' });
+      } finally {
+        vi.unstubAllEnvs();
+      }
+    });
+
     it('should return empty when no agents', async () => {
       await writeTranscript([
         { type: 'user', message: { content: 'hello' } },
