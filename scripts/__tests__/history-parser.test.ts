@@ -11,6 +11,11 @@ const TEST_DIR = path.join(os.tmpdir(), 'agent-dashboard-history-test-' + proces
 const CLAUDE_DIR = path.join(TEST_DIR, '.claude');
 const HISTORY_FILE = path.join(CLAUDE_DIR, 'history.jsonl');
 
+vi.mock('fs/promises', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('fs/promises')>();
+  return { ...actual, open: vi.fn(actual.open) };
+});
+
 vi.mock('os', async (importOriginal) => {
   const actual = await importOriginal<typeof import('os')>();
   return { ...actual, homedir: () => TEST_DIR };
@@ -292,6 +297,110 @@ describe('history-parser', () => {
       await writeFile(HISTORY_FILE, entry('New prompt'));
       await utimes(HISTORY_FILE, new Date(), new Date(Date.now() + 1000));
       expect((await getLastUserPrompt('sess-1'))?.text).toBe('New prompt');
+    });
+
+    it('does not publish a history result from a replacement opened after the observed stat', async () => {
+      const entry = (display: string) => JSON.stringify({sessionId:'sess-1',display,timestamp:'time'});
+      await writeFile(HISTORY_FILE,entry('Old prompt'));
+      await writeFile(HISTORY_FILE+'.new',entry('New prompt'));
+      const fs=await import('fs/promises');
+      const original=(await vi.importActual<typeof import('fs/promises')>('fs/promises')).open;
+      const spy=vi.mocked(fs.open).mockClear().mockImplementationOnce(async (...args)=>{
+        await rename(HISTORY_FILE+'.new',HISTORY_FILE);
+        return original(...args);
+      });
+      const {getLastUserPrompt}=await import('../utils/history-parser.js');
+      try {
+        expect(await getLastUserPrompt('sess-1')).toBeNull();
+      } finally {spy.mockReset();}
+      expect((await getLastUserPrompt('sess-1'))?.text).toBe('New prompt');
+    });
+
+    it('does not cache a false miss from an inconsistent descriptor under an unchanged path marker', async () => {
+      const entry=(sessionId:string)=>JSON.stringify({sessionId,display:'Expected',timestamp:'time'});
+      await writeFile(HISTORY_FILE,entry('sess-1'));
+      await writeFile(HISTORY_FILE+'.other',entry('sess-2'));
+      const fs=await import('fs/promises');
+      const original=(await vi.importActual<typeof import('fs/promises')>('fs/promises')).open;
+      const spy=vi.mocked(fs.open).mockClear().mockImplementationOnce(()=>original(HISTORY_FILE+'.other','r'));
+      const {getLastUserPrompt}=await import('../utils/history-parser.js');
+      try {
+        expect(await getLastUserPrompt('sess-1')).toBeNull();
+        expect((await getLastUserPrompt('sess-1'))?.text).toBe('Expected');
+        expect(spy.mock.calls).toHaveLength(2);
+      } finally {spy.mockReset();}
+    });
+
+    it('rejects a same-size edit during an uncached history read', async () => {
+      const entry=(display:string)=>JSON.stringify({sessionId:'sess-1',display,timestamp:'time'});
+      await writeFile(HISTORY_FILE,entry('Old prompt'));
+      const fs=await import('fs/promises');
+      const original=(await vi.importActual<typeof import('fs/promises')>('fs/promises')).open;
+      const spy=vi.mocked(fs.open).mockClear().mockImplementationOnce(async (...args)=>{
+        const fd=await original(...args);
+        await writeFile(HISTORY_FILE,entry('New prompt'));
+        await utimes(HISTORY_FILE,new Date(),new Date(Date.now()+1000));
+        return fd;
+      });
+      const {getLastUserPrompt}=await import('../utils/history-parser.js');
+      try {
+        expect(await getLastUserPrompt('sess-1')).toBeNull();
+      } finally {spy.mockReset();}
+      expect((await getLastUserPrompt('sess-1'))?.text).toBe('New prompt');
+    });
+
+    it('allows the same file to append while reading only its observed history budget', async () => {
+      const entry=(display:string)=>JSON.stringify({sessionId:'sess-1',display,timestamp:'time'});
+      await writeFile(HISTORY_FILE,entry('Old prompt')+'\n');
+      const fs=await import('fs/promises');
+      const original=(await vi.importActual<typeof import('fs/promises')>('fs/promises')).open;
+      const spy=vi.mocked(fs.open).mockClear().mockImplementationOnce(async (...args)=>{
+        await fs.appendFile(HISTORY_FILE,entry('New prompt')+'\n');
+        return original(...args);
+      });
+      const {getLastUserPrompt}=await import('../utils/history-parser.js');
+      try {
+        expect((await getLastUserPrompt('sess-1'))?.text).toBe('Old prompt');
+      } finally {spy.mockReset();}
+      expect((await getLastUserPrompt('sess-1'))?.text).toBe('New prompt');
+    });
+
+    it('bounds cached misses and preserves recent session lookups', async () => {
+      await writeFile(HISTORY_FILE,JSON.stringify({sessionId:'real-fixture',display:'Expected',timestamp:'time'}));
+      const fs=await import('fs/promises');
+      const spy=vi.mocked(fs.open).mockClear();
+      const {getLastUserPrompt}=await import('../utils/history-parser.js');
+      try {
+        expect((await getLastUserPrompt('real-fixture'))?.text).toBe('Expected');
+        for(let i=0;i<140;i++)expect(await getLastUserPrompt('missing-'+i)).toBeNull();
+        const initial=spy.mock.calls.length;
+        expect(await getLastUserPrompt('missing-139')).toBeNull();
+        expect(spy.mock.calls.length).toBe(initial);
+        expect(await getLastUserPrompt('missing-0')).toBeNull();
+        expect(spy.mock.calls.length).toBe(initial+1);
+        expect((await getLastUserPrompt('real-fixture'))?.text).toBe('Expected');
+        expect(spy.mock.calls.length).toBe(initial+2);
+      } finally {spy.mockReset();}
+    });
+
+    it('refreshes a cached hit before the bounded history cache evicts older misses', async () => {
+      await writeFile(HISTORY_FILE,JSON.stringify({sessionId:'active-fixture',display:'Expected',timestamp:'time'}));
+      const fs=await import('fs/promises');
+      const spy=vi.mocked(fs.open).mockClear();
+      const {getLastUserPrompt}=await import('../utils/history-parser.js');
+      try {
+        expect((await getLastUserPrompt('active-fixture'))?.text).toBe('Expected');
+        for(let i=0;i<120;i++)expect(await getLastUserPrompt('evict-'+i)).toBeNull();
+        const before=spy.mock.calls.length;
+        expect((await getLastUserPrompt('active-fixture'))?.text).toBe('Expected');
+        expect(spy.mock.calls.length).toBe(before);
+        for(let i=120;i<150;i++)expect(await getLastUserPrompt('evict-'+i)).toBeNull();
+        const after=spy.mock.calls.length;
+        expect((await getLastUserPrompt('active-fixture'))?.text).toBe('Expected');
+        expect(spy.mock.calls.length).toBe(after);
+        expect(await getLastUserPrompt('evict-0')).toBeNull();
+        expect(spy.mock.calls.length).toBe(after+1);
+      } finally {spy.mockReset();}
     });
 
     it('should use cached result when file size unchanged', async () => {

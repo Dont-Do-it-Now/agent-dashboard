@@ -15,6 +15,7 @@ import type { LastPromptData } from '../types.js';
 
 const CHUNK = 16 * 1024;
 const MAX_TAIL = 256 * 1024;
+const MAX_CACHED_SESSIONS = 128;
 
 /**
  * Replace [Pasted text #N ...] placeholders in display with actual content
@@ -45,7 +46,22 @@ let historyCache: {
   dev: number;
   /** Cached results keyed by sessionId */
   results: Map<string, LastPromptData | null>;
+  /** Avoid touching Map insertion order on repeated reads of the newest ID. */
+  lastSessionId?: string;
 } | null = null;
+
+function rememberResult(cache: { results: Map<string, LastPromptData | null>; lastSessionId?: string }, sessionId: string, result: LastPromptData | null): void {
+  const { results } = cache;
+  // Both hits and misses are useful, but an unchanged history file must
+  // not retain an unlimited number of arbitrary queried session IDs.
+  results.delete(sessionId);
+  if (results.size >= MAX_CACHED_SESSIONS) {
+    const oldest = results.keys().next();
+    if (!oldest.done) results.delete(oldest.value);
+  }
+  results.set(sessionId, result);
+  cache.lastSessionId = sessionId;
+}
 
 /**
  * Get the last user prompt from the config dir's history.jsonl.
@@ -70,7 +86,10 @@ export async function getLastUserPrompt(
       historyCache.dev === fileStat.dev
     ) {
       const cached = historyCache.results.get(sessionId);
-      if (cached !== undefined) return cached;
+      if (cached !== undefined) {
+        if (historyCache.lastSessionId !== sessionId) rememberResult(historyCache, sessionId, cached);
+        return cached;
+      }
     } else {
       // File changed or config dir switched — invalidate all cached results
       historyCache = {
@@ -126,7 +145,8 @@ export async function getLastUserPrompt(
         return null;
       };
 
-      while (position > limit) {
+      let found: LastPromptData | null = null;
+      search: while (position > limit) {
         const size = Math.min(CHUNK, position - limit);
         const start = position - size;
         const buffer = Buffer.alloc(size);
@@ -140,8 +160,8 @@ export async function getLastUserPrompt(
           if (newline < 0) break;
           const result = parse(completeLine(buffer.subarray(newline + 1, end)));
           if (result) {
-            cache.results.set(sessionId, result);
-            return result;
+            found = result;
+            break search;
           }
           end = newline;
         }
@@ -151,20 +171,30 @@ export async function getLastUserPrompt(
         if (start === 0) {
           const result = parse(completeLine(leading));
           if (result) {
-            cache.results.set(sessionId, result);
-            return result;
+            found = result;
+            break search;
           }
         } else if (leading.length) {
           remainder.push(leading);
         }
         position = start;
       }
+
+      // The path could have been replaced between stat and open, or the
+      // descriptor edited during the read. Validate before caching any hit
+      // or miss. Same-descriptor growth is safe for the observed byte budget.
+      const opened = await fd.stat();
+      if (opened.dev !== fileStat.dev || opened.ino !== fileStat.ino
+          || opened.size < fileStat.size
+          || (opened.size === fileStat.size && (opened.mtimeMs !== fileStat.mtimeMs
+            || opened.ctimeMs !== fileStat.ctimeMs))) {
+        return null;
+      }
+      rememberResult(cache, sessionId, found);
+      return found;
     } finally {
       await fd.close();
     }
-
-    // Not found for this session
-    cache.results.set(sessionId, null);
   } catch { /* file not found or read error */ }
 
   return null;

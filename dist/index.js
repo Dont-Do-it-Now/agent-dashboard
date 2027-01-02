@@ -5057,6 +5057,7 @@ import { open as open4, stat as stat10 } from "fs/promises";
 import { join as join7 } from "path";
 var CHUNK = 16 * 1024;
 var MAX_TAIL = 256 * 1024;
+var MAX_CACHED_SESSIONS = 128;
 function resolvePastedText(display, pastedContents) {
   if (!pastedContents)
     return display;
@@ -5069,14 +5070,28 @@ function resolvePastedText(display, pastedContents) {
   );
 }
 var historyCache = null;
+function rememberResult(cache, sessionId, result) {
+  const { results } = cache;
+  results.delete(sessionId);
+  if (results.size >= MAX_CACHED_SESSIONS) {
+    const oldest = results.keys().next();
+    if (!oldest.done)
+      results.delete(oldest.value);
+  }
+  results.set(sessionId, result);
+  cache.lastSessionId = sessionId;
+}
 async function getLastUserPrompt(sessionId) {
   try {
     const historyPath = join7(getClaudeConfigDir(), "history.jsonl");
     const fileStat = await stat10(historyPath);
     if (historyCache && historyCache.path === historyPath && historyCache.fileSize === fileStat.size && historyCache.mtimeMs === fileStat.mtimeMs && historyCache.ctimeMs === fileStat.ctimeMs && historyCache.ino === fileStat.ino && historyCache.dev === fileStat.dev) {
       const cached = historyCache.results.get(sessionId);
-      if (cached !== void 0)
+      if (cached !== void 0) {
+        if (historyCache.lastSessionId !== sessionId)
+          rememberResult(historyCache, sessionId, cached);
         return cached;
+      }
     } else {
       historyCache = {
         path: historyPath,
@@ -5122,41 +5137,48 @@ async function getLastUserPrompt(sessionId) {
         }
         return null;
       };
-      while (position > limit) {
-        const size = Math.min(CHUNK, position - limit);
-        const start = position - size;
-        const buffer = Buffer.alloc(size);
-        const { bytesRead } = await fd.read(buffer, 0, size, start);
-        if (bytesRead !== size)
-          return null;
-        let end = buffer.length;
-        while (end > 0) {
-          const newline = buffer.lastIndexOf(10, end - 1);
-          if (newline < 0)
-            break;
-          const result = parse(completeLine(buffer.subarray(newline + 1, end)));
-          if (result) {
-            cache.results.set(sessionId, result);
-            return result;
+      let found = null;
+      search:
+        while (position > limit) {
+          const size = Math.min(CHUNK, position - limit);
+          const start = position - size;
+          const buffer = Buffer.alloc(size);
+          const { bytesRead } = await fd.read(buffer, 0, size, start);
+          if (bytesRead !== size)
+            return null;
+          let end = buffer.length;
+          while (end > 0) {
+            const newline = buffer.lastIndexOf(10, end - 1);
+            if (newline < 0)
+              break;
+            const result = parse(completeLine(buffer.subarray(newline + 1, end)));
+            if (result) {
+              found = result;
+              break search;
+            }
+            end = newline;
           }
-          end = newline;
-        }
-        const leading = buffer.subarray(0, end);
-        if (start === 0) {
-          const result = parse(completeLine(leading));
-          if (result) {
-            cache.results.set(sessionId, result);
-            return result;
+          const leading = buffer.subarray(0, end);
+          if (start === 0) {
+            const result = parse(completeLine(leading));
+            if (result) {
+              found = result;
+              break search;
+            }
+          } else if (leading.length) {
+            remainder.push(leading);
           }
-        } else if (leading.length) {
-          remainder.push(leading);
+          position = start;
         }
-        position = start;
+      const opened = await fd.stat();
+      if (opened.dev !== fileStat.dev || opened.ino !== fileStat.ino || opened.size < fileStat.size || opened.size === fileStat.size && (opened.mtimeMs !== fileStat.mtimeMs || opened.ctimeMs !== fileStat.ctimeMs)) {
+        return null;
       }
+      rememberResult(cache, sessionId, found);
+      return found;
     } finally {
       await fd.close();
     }
-    cache.results.set(sessionId, null);
   } catch {
   }
   return null;
