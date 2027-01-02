@@ -569,11 +569,11 @@ export interface ModelData {
 }
 
 export interface ContextData {
-  inputTokens: number;
-  outputTokens: number;
-  totalTokens: number;
-  contextSize: number;
-  percentage: number;
+  inputTokens: number | null;
+  outputTokens: number | null;
+  totalTokens: number | null;
+  contextSize: number | null;
+  percentage: number | null;
 }
 
 export interface CostData {

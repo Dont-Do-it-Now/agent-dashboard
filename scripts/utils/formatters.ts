@@ -21,6 +21,12 @@ export function formatTokens(tokens: number): string {
   return String(tokens);
 }
 
+/** Context measurements can be unknown; do not label them as zero. */
+export function formatOptionalTokens(tokens: number | null): string {
+  return typeof tokens === 'number' && Number.isFinite(tokens) && tokens >= 0
+    ? formatTokens(tokens) : '—';
+}
+
 /**
  * Format cost in USD
  * Examples: 0.5 -> "$0.50", 1.234 -> "$1.23"

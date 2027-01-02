@@ -11,7 +11,7 @@ import type { ContextData, RateLimitData, Translations, WidgetContext, WidgetId 
 import { loadWidgetData, renderLoadedWidget } from '../widgets/index.js';
 import { colorize, getColorForPercent, getTheme } from '../utils/colors.js';
 import { ICON } from '../utils/emoji.js';
-import { formatTimeRemaining, formatTokens } from '../utils/formatters.js';
+import { formatTimeRemaining, formatOptionalTokens } from '../utils/formatters.js';
 import { DEFAULT_PROGRESS_BAR_CONFIG, renderProgressBar } from '../utils/progress-bar.js';
 
 // Width-agnostic: the renderer never learns the pane width, so every line stays near 50 columns.
@@ -76,8 +76,9 @@ async function contextRows(ctx: WidgetContext): Promise<string[]> {
   const rows: string[] = [];
   if (context) {
     // Input tokens fill the window; output counts toward the next turn (same as the context widget).
-    const usage = `${formatTokens(context.inputTokens)} / ${formatTokens(context.contextSize)}`;
-    rows.push(`  ${gauge(context.percentage)}  ${colorize(usage, getTheme().secondary)}`);
+    const usage = `${formatOptionalTokens(context.inputTokens)} / ${formatOptionalTokens(context.contextSize)}`;
+    const contextGauge = context.percentage === null ? colorize('—', getTheme().secondary) : gauge(context.percentage);
+    rows.push(`  ${contextGauge}  ${colorize(usage, getTheme().secondary)}`);
   }
   if (breakdown) rows.push(`  ${breakdown}`);
   return rows;

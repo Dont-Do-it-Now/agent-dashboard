@@ -1303,6 +1303,9 @@ function formatTokens(tokens) {
   }
   return String(tokens);
 }
+function formatOptionalTokens(tokens) {
+  return typeof tokens === "number" && Number.isFinite(tokens) && tokens >= 0 ? formatTokens(tokens) : "\u2014";
+}
 function formatCost(cost) {
   return `$${cost.toFixed(2)}`;
 }
@@ -1423,9 +1426,9 @@ function formatWindowLabel(windowSeconds, fallback, t) {
   ];
   const parts = [];
   for (const [size, unit] of units) {
-    const count = Math.floor(remaining / size);
-    if (count) {
-      parts.push(`${count}${unit}`);
+    const count2 = Math.floor(remaining / size);
+    if (count2) {
+      parts.push(`${count2}${unit}`);
       remaining %= size;
     }
   }
@@ -1635,25 +1638,30 @@ function renderProgressBar(percent, config = DEFAULT_PROGRESS_BAR_CONFIG) {
 }
 
 // scripts/widgets/context.ts
+function count(value, fallback = null) {
+  if (value === void 0 || value === null)
+    return fallback;
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : null;
+}
+function sum(a, b) {
+  return a === null || b === null ? null : count(a + b);
+}
+function knownPercent(value) {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= 100;
+}
 async function getContextData(ctx) {
   const { context_window } = ctx.stdin;
   const usage = context_window?.current_usage;
-  const contextSize = context_window?.context_window_size || 2e5;
+  const size = count(context_window?.context_window_size, 2e5);
+  const contextSize = size !== null && size > 0 ? size : null;
   const officialPercent = context_window?.used_percentage;
-  if (!usage) {
-    const inputTokens2 = context_window?.total_input_tokens ?? 0;
-    return {
-      inputTokens: inputTokens2,
-      outputTokens: 0,
-      totalTokens: inputTokens2,
-      contextSize,
-      percentage: typeof officialPercent === "number" ? Math.round(officialPercent) : 0
-    };
-  }
-  const inputTokens = usage.input_tokens + usage.cache_creation_input_tokens + usage.cache_read_input_tokens;
-  const outputTokens = usage.output_tokens;
-  const totalTokens = inputTokens + outputTokens;
-  const percentage = typeof officialPercent === "number" ? Math.round(officialPercent) : calculatePercent(inputTokens, contextSize);
+  const inputTokens = usage ? sum(
+    sum(count(usage.input_tokens), count(usage.cache_creation_input_tokens, 0)),
+    count(usage.cache_read_input_tokens, 0)
+  ) : count(context_window?.total_input_tokens);
+  const outputTokens = usage ? count(usage.output_tokens, 0) : 0;
+  const totalTokens = sum(inputTokens, outputTokens);
+  const percentage = knownPercent(officialPercent) ? Math.round(officialPercent) : inputTokens !== null && contextSize !== null ? calculatePercent(inputTokens, contextSize) : null;
   return {
     inputTokens,
     outputTokens,
@@ -1663,13 +1671,13 @@ async function getContextData(ctx) {
   };
 }
 function renderBar(data) {
-  return renderProgressBar(data.percentage);
+  return knownPercent(data.percentage) ? renderProgressBar(data.percentage) : colorize("\u2014", getTheme().secondary);
 }
 function renderPercentage(data) {
-  return colorize(`${data.percentage}%`, getColorForPercent(data.percentage));
+  return knownPercent(data.percentage) ? colorize(`${data.percentage}%`, getColorForPercent(data.percentage)) : colorize("\u2014", getTheme().secondary);
 }
 function renderUsage(data) {
-  return `${formatTokens(data.inputTokens)}/${formatTokens(data.contextSize)}`;
+  return `${formatOptionalTokens(data.inputTokens)}/${formatOptionalTokens(data.contextSize)}`;
 }
 var contextWidget = {
   id: "context",
@@ -5246,8 +5254,8 @@ async function resolveTag(pattern, cwd) {
     if (!described)
       return null;
     const countStr = (await execGit(["rev-list", "--count", `${described}..HEAD`], cwd, 500)).trim();
-    const count = parseInt(countStr, 10);
-    return { name: described, count: Number.isFinite(count) ? count : 0 };
+    const count2 = parseInt(countStr, 10);
+    return { name: described, count: Number.isFinite(count2) ? count2 : 0 };
   } catch {
     return null;
   }
@@ -5277,11 +5285,11 @@ var tagStatusWidget = {
   render(data, _ctx) {
     const theme = getTheme();
     const icon = colorize(ICON.label, theme.info);
-    const parts = data.tags.map(({ name, count }) => {
+    const parts = data.tags.map(({ name, count: count2 }) => {
       const nameColored = colorize(name, theme.branch);
-      if (count === 0)
+      if (count2 === 0)
         return nameColored;
-      return `${nameColored}${colorize(`+${count}`, theme.warning)}`;
+      return `${nameColored}${colorize(`+${count2}`, theme.warning)}`;
     });
     return `${icon} ${parts.join(" ")}`;
   }
@@ -5716,8 +5724,8 @@ function renderFiles(v, agents) {
       r.mainEdits > 0 ? t.main : "",
       r.agentCount > 0 ? `${r.mainEdits > 0 ? "+" : ""}${r.agentCount} ${t.agentsSuffix}` : ""
     ].filter(Boolean).join(" ");
-    const count = colorize(`\u270E${r.mainEdits + r.agentEdits}`.padEnd(4), theme.accent);
-    lines.push(`${count} ${colorize(displayPath(r.path, base), theme.folder)}  ${colorize(source, theme.secondary)}`);
+    const count2 = colorize(`\u270E${r.mainEdits + r.agentEdits}`.padEnd(4), theme.accent);
+    lines.push(`${count2} ${colorize(displayPath(r.path, base), theme.folder)}  ${colorize(source, theme.secondary)}`);
   }
   if (rows.length > MAX_FILE_LINES)
     lines.push(colorize(`  +${rows.length - MAX_FILE_LINES}`, theme.secondary));
@@ -5886,8 +5894,9 @@ async function contextRows(ctx) {
   ]);
   const rows = [];
   if (context) {
-    const usage = `${formatTokens(context.inputTokens)} / ${formatTokens(context.contextSize)}`;
-    rows.push(`  ${gauge(context.percentage)}  ${colorize(usage, getTheme().secondary)}`);
+    const usage = `${formatOptionalTokens(context.inputTokens)} / ${formatOptionalTokens(context.contextSize)}`;
+    const contextGauge = context.percentage === null ? colorize("\u2014", getTheme().secondary) : gauge(context.percentage);
+    rows.push(`  ${contextGauge}  ${colorize(usage, getTheme().secondary)}`);
   }
   if (breakdown)
     rows.push(`  ${breakdown}`);

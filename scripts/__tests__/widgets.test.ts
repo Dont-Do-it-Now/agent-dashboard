@@ -507,6 +507,71 @@ describe('widgets', () => {
       expect(data?.percentage).toBe(8);
     });
 
+    it('calculates percentage from current context totals when per-request usage is absent', async () => {
+      const data = await contextWidget.getData(createContext({
+        context_window: {
+          total_input_tokens: 77000, total_output_tokens: 0,
+          context_window_size: 1000000, current_usage: null,
+        },
+      }));
+      expect(data?.percentage).toBe(8);
+      expect(data?.inputTokens).toBe(77000);
+    });
+
+    it('handles omitted cache counters without displaying NaN', async () => {
+      const data = await contextWidget.getData(createContext({
+        context_window: {
+          total_input_tokens: 5000, total_output_tokens: 200,
+          context_window_size: 100000, current_usage: { input_tokens: 5000, output_tokens: 200 },
+        } as any,
+      }));
+      expect(data).toEqual({ inputTokens: 5000, outputTokens: 200, totalTokens: 5200, contextSize: 100000, percentage: 5 });
+    });
+
+    it('keeps a valid official percentage while marking corrupt token counts unknown', async () => {
+      const ctx = createContext({
+        context_window: {
+          total_input_tokens: 0, total_output_tokens: 0,
+          context_window_size: 200000, used_percentage: 42,
+          current_usage: { input_tokens: -10, output_tokens: 10, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 },
+        },
+      });
+      const data = (await contextWidget.getData(ctx))!;
+      expect(data.inputTokens).toBeNull();
+      expect(data.totalTokens).toBeNull();
+      expect(data.percentage).toBe(42);
+      const result = stripAnsi(contextWidget.render(data, ctx));
+      expect(result).toContain('42%');
+      expect(result).toContain('—/200K');
+      expect(result).not.toMatch(/NaN|Infinity|-10/);
+    });
+
+    it('does not invent a percentage or capacity from an invalid reported window', async () => {
+      const ctx = createContext({
+        context_window: {
+          total_input_tokens: 1000, total_output_tokens: 0,
+          context_window_size: -1, used_percentage: NaN, current_usage: null,
+        },
+      });
+      const data = (await contextWidget.getData(ctx))!;
+      expect(data.contextSize).toBeNull();
+      expect(data.percentage).toBeNull();
+      expect(stripAnsi(contextUsageWidget.render(data, ctx))).toBe('1.0K/—');
+      expect(stripAnsi(contextPercentageWidget.render(data, ctx))).toBe('—');
+      expect(stripAnsi(contextBarWidget.render(data, ctx))).toBe('—');
+    });
+
+    it.each([NaN, Infinity, -1, 101])('falls back from malformed official percentage %s', async (used_percentage) => {
+      const ctx = createContext({
+        context_window: {
+          total_input_tokens: 5000, total_output_tokens: 0,
+          context_window_size: 100000, used_percentage,
+          current_usage: { input_tokens: 5000, output_tokens: 0, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 },
+        },
+      });
+      expect((await contextWidget.getData(ctx))?.percentage).toBe(5);
+    });
+
     it('should render progress bar and percentage', () => {
       const ctx = createContext();
       const data = {

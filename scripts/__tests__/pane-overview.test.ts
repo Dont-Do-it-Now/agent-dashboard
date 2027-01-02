@@ -98,6 +98,19 @@ describe('renderOverview', () => {
     expect(lines[at + 1]).toMatch(/^ {2}[█░]{20} +\d+% {2}\S+ \/ 200K$/);
   });
 
+  it('shows unknown context measures without misleading empty gauges', async () => {
+    const context = ctx(LIMITS);
+    context.stdin = { ...MOCK_STDIN, context_window: {
+      total_input_tokens: 5000, total_output_tokens: 0,
+      context_window_size: -1, used_percentage: NaN, current_usage: null,
+    } };
+    const lines = strip(await renderOverview(context)).split('\n');
+    const at = lines.findIndex(l => l.startsWith(' CONTEXT'));
+    expect(lines[at + 1]).toContain('—');
+    expect(lines[at + 1]).toContain('5.0K / —');
+    expect(lines[at + 1]).not.toMatch(/NaN|Infinity|0%/);
+  });
+
   it('lists session cost under COST and hides the section when every cost widget is off', async () => {
     const shown = await render(LIMITS);
     const at = shown.findIndex((l) => l.startsWith(' COST'));
