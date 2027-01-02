@@ -12,7 +12,7 @@
  * so extract functions read O(1) instead of scanning the full transcript.
  */
 
-import { open, readFile, stat } from 'fs/promises';
+import { open, readFile, stat, type FileHandle } from 'fs/promises';
 import type { Stats } from 'fs';
 import { basename } from 'path';
 import type {
@@ -657,7 +657,7 @@ function accountTokens(existing: ParsedTranscript, entry: TranscriptEntry, isMai
  * ParsedTranscript's initialized fields discards older state instead of resuming
  * from a shape the current code does not expect.
  */
-const STATE_SIGNATURE = `${VERSION}:file-identity-v8:${Object.keys(createParsedTranscript()).sort().join(',')}`;
+const STATE_SIGNATURE = `${VERSION}:file-identity-v9:${Object.keys(createParsedTranscript()).sort().join(',')}`;
 
 function stateCachePath(transcriptPath: string): string {
   return fileCachePath(`transcript-${hashToken(transcriptPath)}.json`);
@@ -706,21 +706,18 @@ async function persistState(state: TranscriptState): Promise<void> {
   await saveFileCache(stateCachePath(state.path), payload);
 }
 
-/**
- * Read bytes [offset, end) from a file
- */
-async function readBytes(filePath: string, offset: number, end: number): Promise<Buffer> {
+/** Read the exact observed byte budget, including successful short reads. */
+async function readBytes(fd: FileHandle, offset: number, end: number): Promise<Buffer> {
   const length = end - offset;
   if (length <= 0) return Buffer.alloc(0);
-
-  const fd = await open(filePath, 'r');
-  try {
-    const buffer = Buffer.alloc(length);
-    const { bytesRead } = await fd.read(buffer, 0, length, offset);
-    return buffer.subarray(0, bytesRead);
-  } finally {
-    await fd.close();
+  const buffer = Buffer.alloc(length);
+  let consumed = 0;
+  while (consumed < length) {
+    const { bytesRead } = await fd.read(buffer, consumed, length - consumed, offset + consumed);
+    if (bytesRead === 0) throw new Error('Transcript changed during read');
+    consumed += bytesRead;
   }
+  return buffer;
 }
 
 /**
@@ -729,17 +726,19 @@ async function readBytes(filePath: string, offset: number, end: number): Promise
  * already parses as JSON is complete and is consumed (a cut-off object never parses).
  */
 async function readCompleteLines(
-  filePath: string,
+  fd: FileHandle,
   offset: number,
   fileSize: number
-): Promise<{ content: string; nextOffset: number }> {
-  const buffer = await readBytes(filePath, offset, fileSize);
+): Promise<{ content: string; nextOffset: number; head?: string }> {
+  const buffer = await readBytes(fd, offset, fileSize);
   const end = buffer.lastIndexOf(0x0a) + 1;
   const tail = buffer.subarray(end).toString('utf-8');
-  if (tail.trim() && isCompleteJson(tail)) {
-    return { content: buffer.toString('utf-8'), nextOffset: offset + buffer.length };
-  }
-  return { content: buffer.subarray(0, end).toString('utf-8'), nextOffset: offset + end };
+  const consumed = tail.trim() && isCompleteJson(tail) ? buffer.length : end;
+  // A cold read already contains the head; avoid rereading the same bytes
+  // and hash only the portion that actually advances the parsed offset.
+  const head = offset === 0 && consumed > 0
+    ? hashToken(buffer.subarray(0, Math.min(consumed, HEAD_BYTES)).toString('utf-8')) : undefined;
+  return { content: buffer.subarray(0, consumed).toString('utf-8'), nextOffset: offset + consumed, head };
 }
 
 function isCompleteJson(line: string): boolean {
@@ -751,23 +750,25 @@ function isCompleteJson(line: string): boolean {
   }
 }
 
-async function readHead(filePath: string, parsedSize: number): Promise<string> {
-  return hashToken((await readBytes(filePath, 0, Math.min(parsedSize, HEAD_BYTES))).toString('utf-8'));
+async function readHead(fd: FileHandle, parsedSize: number): Promise<string> {
+  return hashToken((await readBytes(fd, 0, Math.min(parsedSize, HEAD_BYTES))).toString('utf-8'));
 }
 
-/** Whether the incremental state still describes the observed file. */
-async function isResumable(state: TranscriptState, file: FileIdentity): Promise<boolean> {
+/** The observed prefix may grow by appends, but must remain the same file. */
+function matchesObserved(observed: FileIdentity, current: FileIdentity): boolean {
+  return observed.dev === current.dev && observed.ino === current.ino &&
+    current.size >= observed.size && (current.size > observed.size ||
+      (current.mtimeMs === observed.mtimeMs && current.ctimeMs === observed.ctimeMs));
+}
+
+/** Check the previous marker before opening; growth also needs a head check. */
+function canResume(state: TranscriptState, file: FileIdentity): boolean {
   const previous = state.identity;
-  if (!previous || previous.dev !== file.dev || previous.ino !== file.ino ||
-      state.size > file.size || previous.size > file.size) return false;
-  if (previous.size === file.size) {
-    // An unchanged file remains a stat-only cache hit. Equal-size in-place
-    // edits invalidate even when no additional bytes need to be read.
-    return previous.mtimeMs === file.mtimeMs && previous.ctimeMs === file.ctimeMs;
-  }
-  if (state.size === 0) return true;
-  // Normal appends still use the existing leading-byte check.
-  return state.head === (await readHead(state.path, state.size));
+  return !!previous && state.size <= file.size && matchesObserved(previous, file);
+}
+
+function freshTranscriptState(path: string, identity: FileIdentity): TranscriptState {
+  return { path, size: 0, head: hashToken(''), identity, data: createParsedTranscript() };
 }
 
 /**
@@ -782,17 +783,36 @@ export async function parseTranscript(transcriptPath: string): Promise<ParsedTra
 
     let state: TranscriptState | null =
       cachedTranscript?.path === transcriptPath ? cachedTranscript : await loadPersistedState(transcriptPath);
-    // Truncated or replaced file: rebuild from scratch.
-    if (state && !(await isResumable(state, identity))) state = null;
-    if (!state) state = { path: transcriptPath, size: 0, head: hashToken(''), identity, data: createParsedTranscript() };
+    // Truncated, replaced or equal-size modified file: rebuild from scratch.
+    if (state && !canResume(state, identity)) state = null;
+    state ??= freshTranscriptState(transcriptPath, identity);
 
     if (state.size < fileSize) {
-      const { content, nextOffset } = await readCompleteLines(transcriptPath, state.size, fileSize);
-      if (nextOffset > state.size) {
-        processEntries(parseJsonlContent(content), state.data, SUBAGENT_TRANSCRIPT_RE.test(transcriptPath));
-        // The fingerprint only widens until HEAD_BYTES; past that it is fixed.
-        if (state.size < HEAD_BYTES) state.head = await readHead(transcriptPath, nextOffset);
-        state.size = nextOffset;
+      // The fingerprint and suffix must come from the same descriptor.
+      // Validate the descriptor and current path before mutating cached state;
+      // an inconsistent read is retried on a later render, never published.
+      // Ordinary same-file appends beyond fileSize remain for the next read.
+      const fd = await open(transcriptPath, 'r');
+      let batch: { content: string; nextOffset: number; head?: string };
+      let head: string;
+      try {
+        const opened = fileIdentity(await fd.stat());
+        if (!matchesObserved(identity, opened)) return null;
+        if (state.size > 0 && state.identity.size !== fileSize &&
+            state.head !== await readHead(fd, state.size)) state = freshTranscriptState(transcriptPath, identity);
+        batch = await readCompleteLines(fd, state.size, fileSize);
+        head = batch.nextOffset > state.size && state.size < HEAD_BYTES
+          ? batch.head ?? await readHead(fd, batch.nextOffset) : state.head;
+        const completed = fileIdentity(await fd.stat());
+        if (!matchesObserved(opened, completed) ||
+            !matchesObserved(completed, fileIdentity(await stat(transcriptPath)))) return null;
+      } finally {
+        await fd.close();
+      }
+      if (batch.nextOffset > state.size) {
+        processEntries(parseJsonlContent(batch.content), state.data, SUBAGENT_TRANSCRIPT_RE.test(transcriptPath));
+        state.head = head;
+        state.size = batch.nextOffset;
         state.identity = identity;
         await persistState(state);
       }

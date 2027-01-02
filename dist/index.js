@@ -2728,7 +2728,7 @@ function accountTokens(existing, entry, isMain, t) {
     existing.sessionRequestMs += existing.lastRequestDurationMs;
   }
 }
-var STATE_SIGNATURE = `${VERSION}:file-identity-v8:${Object.keys(createParsedTranscript()).sort().join(",")}`;
+var STATE_SIGNATURE = `${VERSION}:file-identity-v9:${Object.keys(createParsedTranscript()).sort().join(",")}`;
 function stateCachePath(transcriptPath) {
   return fileCachePath(`transcript-${hashToken(transcriptPath)}.json`);
 }
@@ -2767,27 +2767,27 @@ async function persistState(state) {
   const payload = JSON.parse(JSON.stringify({ signature: STATE_SIGNATURE, state }, stateReplacer));
   await saveFileCache(stateCachePath(state.path), payload);
 }
-async function readBytes(filePath, offset, end) {
+async function readBytes(fd, offset, end) {
   const length = end - offset;
   if (length <= 0)
     return Buffer.alloc(0);
-  const fd = await open3(filePath, "r");
-  try {
-    const buffer = Buffer.alloc(length);
-    const { bytesRead } = await fd.read(buffer, 0, length, offset);
-    return buffer.subarray(0, bytesRead);
-  } finally {
-    await fd.close();
+  const buffer = Buffer.alloc(length);
+  let consumed = 0;
+  while (consumed < length) {
+    const { bytesRead } = await fd.read(buffer, consumed, length - consumed, offset + consumed);
+    if (bytesRead === 0)
+      throw new Error("Transcript changed during read");
+    consumed += bytesRead;
   }
+  return buffer;
 }
-async function readCompleteLines(filePath, offset, fileSize) {
-  const buffer = await readBytes(filePath, offset, fileSize);
+async function readCompleteLines(fd, offset, fileSize) {
+  const buffer = await readBytes(fd, offset, fileSize);
   const end = buffer.lastIndexOf(10) + 1;
   const tail = buffer.subarray(end).toString("utf-8");
-  if (tail.trim() && isCompleteJson(tail)) {
-    return { content: buffer.toString("utf-8"), nextOffset: offset + buffer.length };
-  }
-  return { content: buffer.subarray(0, end).toString("utf-8"), nextOffset: offset + end };
+  const consumed = tail.trim() && isCompleteJson(tail) ? buffer.length : end;
+  const head = offset === 0 && consumed > 0 ? hashToken(buffer.subarray(0, Math.min(consumed, HEAD_BYTES)).toString("utf-8")) : void 0;
+  return { content: buffer.subarray(0, consumed).toString("utf-8"), nextOffset: offset + consumed, head };
 }
 function isCompleteJson(line) {
   try {
@@ -2797,36 +2797,49 @@ function isCompleteJson(line) {
     return false;
   }
 }
-async function readHead(filePath, parsedSize) {
-  return hashToken((await readBytes(filePath, 0, Math.min(parsedSize, HEAD_BYTES))).toString("utf-8"));
+async function readHead(fd, parsedSize) {
+  return hashToken((await readBytes(fd, 0, Math.min(parsedSize, HEAD_BYTES))).toString("utf-8"));
 }
-async function isResumable(state, file) {
+function matchesObserved(observed, current) {
+  return observed.dev === current.dev && observed.ino === current.ino && current.size >= observed.size && (current.size > observed.size || current.mtimeMs === observed.mtimeMs && current.ctimeMs === observed.ctimeMs);
+}
+function canResume(state, file) {
   const previous = state.identity;
-  if (!previous || previous.dev !== file.dev || previous.ino !== file.ino || state.size > file.size || previous.size > file.size)
-    return false;
-  if (previous.size === file.size) {
-    return previous.mtimeMs === file.mtimeMs && previous.ctimeMs === file.ctimeMs;
-  }
-  if (state.size === 0)
-    return true;
-  return state.head === await readHead(state.path, state.size);
+  return !!previous && state.size <= file.size && matchesObserved(previous, file);
+}
+function freshTranscriptState(path6, identity) {
+  return { path: path6, size: 0, head: hashToken(""), identity, data: createParsedTranscript() };
 }
 async function parseTranscript(transcriptPath) {
   try {
     const identity = fileIdentity(await stat6(transcriptPath));
     const fileSize = identity.size;
     let state = cachedTranscript?.path === transcriptPath ? cachedTranscript : await loadPersistedState(transcriptPath);
-    if (state && !await isResumable(state, identity))
+    if (state && !canResume(state, identity))
       state = null;
-    if (!state)
-      state = { path: transcriptPath, size: 0, head: hashToken(""), identity, data: createParsedTranscript() };
+    state ??= freshTranscriptState(transcriptPath, identity);
     if (state.size < fileSize) {
-      const { content, nextOffset } = await readCompleteLines(transcriptPath, state.size, fileSize);
-      if (nextOffset > state.size) {
-        processEntries(parseJsonlContent(content), state.data, SUBAGENT_TRANSCRIPT_RE.test(transcriptPath));
-        if (state.size < HEAD_BYTES)
-          state.head = await readHead(transcriptPath, nextOffset);
-        state.size = nextOffset;
+      const fd = await open3(transcriptPath, "r");
+      let batch;
+      let head;
+      try {
+        const opened = fileIdentity(await fd.stat());
+        if (!matchesObserved(identity, opened))
+          return null;
+        if (state.size > 0 && state.identity.size !== fileSize && state.head !== await readHead(fd, state.size))
+          state = freshTranscriptState(transcriptPath, identity);
+        batch = await readCompleteLines(fd, state.size, fileSize);
+        head = batch.nextOffset > state.size && state.size < HEAD_BYTES ? batch.head ?? await readHead(fd, batch.nextOffset) : state.head;
+        const completed = fileIdentity(await fd.stat());
+        if (!matchesObserved(opened, completed) || !matchesObserved(completed, fileIdentity(await stat6(transcriptPath))))
+          return null;
+      } finally {
+        await fd.close();
+      }
+      if (batch.nextOffset > state.size) {
+        processEntries(parseJsonlContent(batch.content), state.data, SUBAGENT_TRANSCRIPT_RE.test(transcriptPath));
+        state.head = head;
+        state.size = batch.nextOffset;
         state.identity = identity;
         await persistState(state);
       }
