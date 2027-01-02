@@ -1112,6 +1112,14 @@ describe('widgets', () => {
       expect(await burnRateWidget.getData(createContext())).toEqual({ tokensPerMinute: 1000 });
     });
 
+    it('accepts the Unix epoch as a known start time', async () => {
+      vi.spyOn(Date, 'now').mockReturnValue(60000);
+      vi.spyOn(transcriptParser, 'getTranscript').mockResolvedValue(
+        createTranscript({sessionConsumedTokens:100, sessionStartTime:0})
+      );
+      expect(await burnRateWidget.getData(createContext())).toEqual({tokensPerMinute:100});
+    });
+
     it('should return 0 before the transcript has a start time', async () => {
       vi.spyOn(transcriptParser, 'getTranscript').mockResolvedValue(
         createTranscript({ sessionConsumedTokens: 50000 })

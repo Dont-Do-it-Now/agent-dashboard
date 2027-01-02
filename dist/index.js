@@ -2459,14 +2459,19 @@ function* parseJsonlContent(content) {
     }
   }
 }
+function timestampMs(value) {
+  if (typeof value === "string")
+    return Date.parse(value);
+  return typeof value === "number" && Number.isFinite(value) && Math.abs(value) <= 864e13 ? Math.trunc(value) : NaN;
+}
 function processEntries(entries, existing, sidechain = false) {
   for (const entry of entries) {
     const isMain = sidechain || !entry.isSidechain;
-    const at = entry.timestamp ? Date.parse(entry.timestamp) : NaN;
+    const at = timestampMs(entry.timestamp);
     if (isMain)
       trackThread(existing, entry, at);
-    if (!existing.sessionStartTime && entry.timestamp) {
-      existing.sessionStartTime = new Date(entry.timestamp).getTime();
+    if (existing.sessionStartTime === void 0 && Number.isFinite(at)) {
+      existing.sessionStartTime = at;
     }
     if (typeof entry.customTitle === "string" && entry.customTitle) {
       existing.sessionName = entry.customTitle;
@@ -2476,7 +2481,7 @@ function processEntries(entries, existing, sidechain = false) {
         if (block.type === "tool_use" && block.id && block.name) {
           existing.toolUses.set(block.id, {
             name: block.name,
-            timestamp: entry.timestamp,
+            timestamp: Number.isFinite(at) ? entry.timestamp : void 0,
             target: extractToolTarget(block.name, block.input),
             input: retainToolInput(block.name, block.input)
           });
@@ -2549,7 +2554,7 @@ function processEntries(entries, existing, sidechain = false) {
       if (hasText) {
         existing.activeSlashCommand = matchedName ? {
           name: matchedName,
-          startTime: entry.timestamp ? new Date(entry.timestamp).getTime() : Date.now()
+          startTime: Number.isFinite(at) ? at : Date.now()
         } : null;
       }
     }
@@ -2595,7 +2600,7 @@ function processEntries(entries, existing, sidechain = false) {
 }
 function trackThread(existing, entry, at) {
   if (Number.isFinite(at))
-    existing.lastEntryAt = at;
+    existing.lastEntryAt = Math.max(existing.lastEntryAt ?? at, at);
   if (entry.type === "assistant") {
     const model = entry.message?.model;
     if (typeof model === "string" && model && !model.startsWith("<"))
@@ -2603,7 +2608,7 @@ function trackThread(existing, entry, at) {
     existing.lastStopReason = entry.message?.stop_reason ?? void 0;
     const turn2 = existing.turns.at(-1);
     if (turn2 && Number.isFinite(at))
-      turn2.lastAt = at;
+      turn2.lastAt = Math.max(turn2.lastAt, at);
     return;
   }
   if (entry.type !== "user" || entry.message?.content === void 0)
@@ -2667,8 +2672,7 @@ function accountTokens(existing, entry, isMain, t) {
   if (entry.type !== "user" && entry.type !== "assistant")
     return;
   if (entry.type === "user") {
-    if (Number.isFinite(t))
-      existing.lastBoundaryAt = t;
+    existing.lastBoundaryAt = Number.isFinite(t) ? t : void 0;
     return;
   }
   const msg = entry.message;
@@ -2699,7 +2703,7 @@ function accountTokens(existing, entry, isMain, t) {
   }
   const start = existing.lastRequestStartAt;
   if (Number.isFinite(t) && start !== void 0 && t > start) {
-    existing.lastRequestDurationMs = t - start;
+    existing.lastRequestDurationMs = Math.max(prevMs ?? 0, t - start);
   }
   if (isMeasured(prevOut, prevMs)) {
     existing.sessionOutputTokens -= prevOut;
@@ -2710,7 +2714,7 @@ function accountTokens(existing, entry, isMain, t) {
     existing.sessionRequestMs += existing.lastRequestDurationMs;
   }
 }
-var STATE_SIGNATURE = `${VERSION}:file-identity-v2:${Object.keys(createParsedTranscript()).sort().join(",")}`;
+var STATE_SIGNATURE = `${VERSION}:file-identity-v3:${Object.keys(createParsedTranscript()).sort().join(",")}`;
 function stateCachePath(transcriptPath) {
   return fileCachePath(`transcript-${hashToken(transcriptPath)}.json`);
 }
@@ -2870,9 +2874,10 @@ function getRunningTools(transcript) {
     const tool = transcript.toolUses.get(id);
     if (!tool)
       continue;
+    const at = timestampMs(tool.timestamp);
     running.push({
       name: tool.name,
-      startTime: tool.timestamp ? new Date(tool.timestamp).getTime() : Date.now(),
+      startTime: Number.isFinite(at) ? at : Date.now(),
       target: tool.target
     });
   }
@@ -3088,7 +3093,7 @@ var burnRateWidget = {
     if (!transcript)
       return null;
     const { sessionConsumedTokens, sessionStartTime } = transcript;
-    const elapsedMinutes = sessionStartTime ? (Date.now() - sessionStartTime) / 6e4 : 0;
+    const elapsedMinutes = typeof sessionStartTime === "number" && Number.isFinite(sessionStartTime) ? (Date.now() - sessionStartTime) / 6e4 : 0;
     if (elapsedMinutes <= 0 || sessionConsumedTokens === 0) {
       return { tokensPerMinute: 0 };
     }

@@ -1228,6 +1228,56 @@ describe('transcript-parser', () => {
     });
   });
 
+  describe('local timestamp validation', () => {
+    it('retains valid records and metrics around an uncoercible or malformed timestamp', async () => {
+      await writeTranscript([
+        { type:'user', timestamp:{toString:null}, message:{content:'bad timestamp'} },
+        { type:'user', timestamp:0, message:{content:'epoch prompt'} },
+        { type:'assistant', timestamp:1000, message:{id:'a', usage:{output_tokens:100}, content:[{type:'tool_use',id:'t',name:'Read'}]} },
+        { type:'assistant', timestamp:['2026-01-01'], message:{id:'a',usage:{output_tokens:100}} },
+        { type:'assistant', timestamp:'invalid', message:{id:'a',usage:{output_tokens:100}} },
+      ]);
+      const {parseTranscript,getRunningTools} = await import('../utils/transcript-parser.js');
+      const result = await parseTranscript(TEST_FILE);
+      expect(result).not.toBeNull();
+      expect(result?.sessionStartTime).toBe(0);
+      expect(result?.lastEntryAt).toBe(1000);
+      expect(result?.sessionRequestMs).toBe(1000);
+      expect(result?.sessionOutputTokens).toBe(100);
+      expect(result?.turnCount).toBe(1);
+      expect(getRunningTools(result!)[0].startTime).toBe(1000);
+    });
+
+    it('does not borrow the earlier request boundary after an untimed user entry', async () => {
+      await writeTranscript([
+        {type:'user',timestamp:'2026-01-01T00:00:00Z',message:{content:'one'}},
+        {type:'assistant',timestamp:'2026-01-01T00:00:01Z',message:{id:'a',usage:{output_tokens:100}}},
+        {type:'user',timestamp:'invalid',message:{content:'two'}},
+        {type:'assistant',timestamp:'2026-01-01T00:00:05Z',message:{id:'b',usage:{output_tokens:200}}},
+      ]);
+      const {parseTranscript}=await import('../utils/transcript-parser.js');
+      const result=await parseTranscript(TEST_FILE);
+      expect(result?.lastRequestDurationMs).toBeUndefined();
+      expect(result?.sessionOutputTokens).toBe(100);
+      expect(result?.sessionRequestMs).toBe(1000);
+      expect(result?.sessionConsumedTokens).toBe(300);
+    });
+
+    it('does not shorten a measured response when a delayed record has an earlier timestamp', async () => {
+      await writeTranscript([
+        {type:'user',timestamp:'2026-01-01T00:00:00Z',message:{content:'prompt'}},
+        {type:'assistant',timestamp:'2026-01-01T00:00:05Z',message:{id:'a',usage:{output_tokens:100}}},
+        {type:'assistant',timestamp:'2026-01-01T00:00:02Z',message:{id:'a',usage:{output_tokens:120}}},
+      ]);
+      const {parseTranscript} = await import('../utils/transcript-parser.js');
+      const result=await parseTranscript(TEST_FILE);
+      expect(result?.lastRequestDurationMs).toBe(5000);
+      expect(result?.sessionRequestMs).toBe(5000);
+      expect(result?.sessionOutputTokens).toBe(120);
+      expect(result?.turns[0].lastAt).toBe(Date.parse('2026-01-01T00:00:05Z'));
+    });
+  });
+
   describe('token accounting', () => {
     // A response streams in as several records sharing one message id, and the usage
     // block repeats on each — the leading ones usually carry output_tokens: 0, with

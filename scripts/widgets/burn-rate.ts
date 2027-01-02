@@ -26,7 +26,7 @@ export const burnRateWidget: Widget<BurnRateData> = {
     // entry. The session.ts clock starts when a session widget first renders, so a
     // widget enabled mid-session would divide the whole history by a few seconds.
     const { sessionConsumedTokens, sessionStartTime } = transcript;
-    const elapsedMinutes = sessionStartTime ? (Date.now() - sessionStartTime) / 60_000 : 0;
+    const elapsedMinutes = typeof sessionStartTime === 'number' && Number.isFinite(sessionStartTime) ? (Date.now() - sessionStartTime) / 60_000 : 0;
     if (elapsedMinutes <= 0 || sessionConsumedTokens === 0) {
       return { tokensPerMinute: 0 };
     }

@@ -1054,7 +1054,7 @@ export type WidgetData =
  */
 export interface TranscriptEntry {
   type: 'assistant' | 'user' | 'tool_result' | 'system';
-  timestamp?: string;
+  timestamp?: string | number;
   /** True for subagent records written into the main transcript (older Claude Code) */
   isSidechain?: boolean;
   /** Injected by Claude Code (skill bodies, caveats, image refs), not typed by the user */
@@ -1098,7 +1098,7 @@ export interface ParsedTranscript {
    * is resolved on sight; `input` keeps just the fields later consumers read (see
    * retainToolInput), since this map is persisted with the parse state.
    */
-  toolUses: Map<string, { name: string; timestamp?: string; target?: string; input?: unknown }>;
+  toolUses: Map<string, { name: string; timestamp?: string | number; target?: string; input?: unknown }>;
   /** Count of completed tools (replaces unbounded Set for memory efficiency) */
   completedToolCount: number;
   sessionStartTime?: number;

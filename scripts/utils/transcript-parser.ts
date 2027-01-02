@@ -277,6 +277,13 @@ function* parseJsonlContent(content: string): Generator<TranscriptEntry> {
   }
 }
 
+/** ISO timestamps and numeric Unix milliseconds; never coerce structured JSON. */
+function timestampMs(value: unknown): number {
+  if (typeof value === 'string') return Date.parse(value);
+  return typeof value === 'number' && Number.isFinite(value) && Math.abs(value) <= 8.64e15
+    ? Math.trunc(value) : NaN;
+}
+
 /**
  * Process entries and merge into existing parsed transcript data.
  * Incrementally updates running tools, agents, tasks, and last TodoWrite.
@@ -289,12 +296,12 @@ function processEntries(
   for (const entry of entries) {
     // A subagent's own transcript marks every record isSidechain; there it is the main thread.
     const isMain = sidechain || !entry.isSidechain;
-    const at = entry.timestamp ? Date.parse(entry.timestamp) : NaN;
+    const at = timestampMs(entry.timestamp);
     if (isMain) trackThread(existing, entry, at);
 
     // Track session start time from first entry
-    if (!existing.sessionStartTime && entry.timestamp) {
-      existing.sessionStartTime = new Date(entry.timestamp).getTime();
+    if (existing.sessionStartTime === undefined && Number.isFinite(at)) {
+      existing.sessionStartTime = at;
     }
 
     // Extract session name from /rename command
@@ -308,7 +315,7 @@ function processEntries(
         if (block.type === 'tool_use' && block.id && block.name) {
           existing.toolUses.set(block.id, {
             name: block.name,
-            timestamp: entry.timestamp,
+            timestamp: Number.isFinite(at) ? entry.timestamp : undefined,
             target: extractToolTarget(block.name, block.input),
             input: retainToolInput(block.name, block.input),
           });
@@ -398,7 +405,7 @@ function processEntries(
         existing.activeSlashCommand = matchedName
           ? {
               name: matchedName,
-              startTime: entry.timestamp ? new Date(entry.timestamp).getTime() : Date.now(),
+              startTime: Number.isFinite(at) ? at : Date.now(),
             }
           : null;
       }
@@ -460,14 +467,14 @@ function processEntries(
  * thread came to rest. Main-thread entries only (see processEntries' `isMain`).
  */
 function trackThread(existing: ParsedTranscript, entry: TranscriptEntry, at: number): void {
-  if (Number.isFinite(at)) existing.lastEntryAt = at;
+  if (Number.isFinite(at)) existing.lastEntryAt = Math.max(existing.lastEntryAt ?? at, at);
 
   if (entry.type === 'assistant') {
     const model = entry.message?.model;
     if (typeof model === 'string' && model && !model.startsWith('<')) existing.lastModel = model;
     existing.lastStopReason = entry.message?.stop_reason ?? undefined;
     const turn = existing.turns.at(-1);
-    if (turn && Number.isFinite(at)) turn.lastAt = at;
+    if (turn && Number.isFinite(at)) turn.lastAt = Math.max(turn.lastAt, at);
     return;
   }
 
@@ -569,7 +576,7 @@ function accountTokens(existing: ParsedTranscript, entry: TranscriptEntry, isMai
   if (entry.type === 'user') {
     // Only user entries start a request. system/attachment/progress entries can land
     // between the trigger and the response and would shorten the span.
-    if (Number.isFinite(t)) existing.lastBoundaryAt = t;
+    existing.lastBoundaryAt = Number.isFinite(t) ? t : undefined;
     return;
   }
 
@@ -616,7 +623,8 @@ function accountTokens(existing: ParsedTranscript, entry: TranscriptEntry, isMai
 
   const start = existing.lastRequestStartAt;
   if (Number.isFinite(t) && start !== undefined && t > start) {
-    existing.lastRequestDurationMs = t - start;
+    // Delayed records for the same response may carry an earlier timestamp.
+    existing.lastRequestDurationMs = Math.max(prevMs ?? 0, t - start);
   }
 
   // Session totals hold only requests with both a count and a span, so the two
@@ -636,7 +644,7 @@ function accountTokens(existing: ParsedTranscript, entry: TranscriptEntry, isMai
  * ParsedTranscript's initialized fields discards older state instead of resuming
  * from a shape the current code does not expect.
  */
-const STATE_SIGNATURE = `${VERSION}:file-identity-v2:${Object.keys(createParsedTranscript()).sort().join(',')}`;
+const STATE_SIGNATURE = `${VERSION}:file-identity-v3:${Object.keys(createParsedTranscript()).sort().join(',')}`;
 
 function stateCachePath(transcriptPath: string): string {
   return fileCachePath(`transcript-${hashToken(transcriptPath)}.json`);
@@ -852,11 +860,10 @@ export function getRunningTools(
   for (const id of transcript.runningToolIds) {
     const tool = transcript.toolUses.get(id);
     if (!tool) continue;
+    const at = timestampMs(tool.timestamp);
     running.push({
       name: tool.name,
-      startTime: tool.timestamp
-        ? new Date(tool.timestamp).getTime()
-        : Date.now(),
+      startTime: Number.isFinite(at) ? at : Date.now(),
       target: tool.target,
     });
   }
