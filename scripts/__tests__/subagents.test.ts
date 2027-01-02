@@ -91,6 +91,18 @@ describe('listSubagents', () => {
     expect((await listSubagents(SESSION, NOW)).map((a) => a.id)).toEqual(['ok']);
   });
 
+  it('fills the visible limit with valid older rows when newer metadata is malformed', async () => {
+    await writeAgent('older', { agentType: 'older' }, [prompt, finished(1)], NOW - 6000);
+    await writeAgent('recent', {}, [prompt, working(2)], NOW - 5000);
+    await writeAgent('badmeta', '{not json', [prompt], NOW - 4000);
+    await writeAgent('arraymeta', [], [prompt], NOW - 3000);
+    await writeAgent('nullmeta', 'null', [prompt], NOW - 2000);
+    const { listSubagents } = await import('../utils/subagents.js');
+    const result = await listSubagents(SESSION, NOW, 2);
+    expect(result.map((a) => [a.id, a.type])).toEqual([['recent', 'agent'], ['older', 'older']]);
+    expect(await listSubagents(SESSION, NOW, 0)).toEqual([]);
+  });
+
   it('settles an agent from the main transcript notice: completed is done, anything else failed', async () => {
     await writeAgent('stopped', { agentType: 'scout' }, [prompt, working(1)]);
     await writeAgent('live', { agentType: 'scout' }, [prompt, working(1)]);

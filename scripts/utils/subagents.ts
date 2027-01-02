@@ -46,7 +46,7 @@ function subagentsDir(transcriptPath: string): string {
 async function readMeta(path: string): Promise<{ agentType?: string; description?: string } | null> {
   try {
     const meta = JSON.parse(await readFile(path, 'utf-8')) as unknown;
-    return meta && typeof meta === 'object' ? (meta as { agentType?: string; description?: string }) : null;
+    return meta && typeof meta === 'object' && !Array.isArray(meta) ? (meta as { agentType?: string; description?: string }) : null;
   } catch {
     return null;
   }
@@ -102,6 +102,8 @@ export async function listSubagents(
   limit = MAX_SUBAGENTS,
   notifications: Map<string, BackgroundTask> = new Map()
 ): Promise<SubagentInfo[]> {
+  limit = Math.trunc(limit);
+  if (!(limit > 0)) return [];
   const dir = subagentsDir(transcriptPath);
   let files: string[];
   try {
@@ -109,22 +111,30 @@ export async function listSubagents(
   } catch {
     return [];
   }
-  // Only the most recently written transcripts are parsed: a long session can hold
-  // hundreds, and a running agent is always among the newest writes.
+  // Start with the most recently written transcripts: a long session can hold
+  // hundreds. Backfill from older writes only if an entry cannot be displayed.
   const bases = files.filter((f) => f.endsWith(META_SUFFIX)).map((f) => f.slice(0, -META_SUFFIX.length));
   const withMtime = await Promise.all(
     bases.map(async (base) => ({ base, mtime: (await stat(join(dir, `${base}.jsonl`)).catch(() => null))?.mtimeMs }))
   );
   const recent = withMtime
     .filter((x): x is { base: string; mtime: number } => x.mtime !== undefined)
-    .sort((a, b) => b.mtime - a.mtime)
-    .slice(0, limit);
+    .sort((a, b) => b.mtime - a.mtime);
 
   // Each file has its own persisted parse state, so the parses are independent.
-  const scanned = await Promise.all(recent.map(({ base, mtime }) => scanOne(dir, base, mtime, now)));
+  // Unreadable metadata/transcripts do not consume a visible row. Keep the
+  // newest valid candidates, without parsing older ones after the limit is met.
+  const scanned: SubagentInfo[] = [];
+  let offset = 0;
+  while (offset < recent.length && scanned.length < limit) {
+    const batch = recent.slice(offset, offset + limit - scanned.length);
+    offset += batch.length;
+    const results = await Promise.all(batch.map(({ base, mtime }) => scanOne(dir, base, mtime, now)));
+    for (const agent of results) {
+      if (agent) scanned.push(applyNotification(agent, notifications.get(agent.id)));
+    }
+  }
   return scanned
-    .filter((a): a is SubagentInfo => a !== null)
-    .map((a) => applyNotification(a, notifications.get(a.id)))
     .sort(
     (a, b) => STATUS_ORDER[a.status] - STATUS_ORDER[b.status] || (b.startedAt ?? 0) - (a.startedAt ?? 0)
   );

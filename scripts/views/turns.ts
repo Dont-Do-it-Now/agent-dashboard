@@ -7,7 +7,7 @@
 import { colorize } from '../utils/colors.js';
 import { ICON } from '../utils/emoji.js';
 import { formatElapsed, formatTokens, sparkline, truncate, terminalLabel } from '../utils/formatters.js';
-import { clock, emptyView, header, isSessionIdle, type ViewContext } from './shared.js';
+import { clock, dim, emptyView, header, isSessionIdle, type ViewContext } from './shared.js';
 
 const MAX_TURN_LINES = 20;
 const PROMPT_CHARS = 48;
@@ -39,5 +39,8 @@ export function renderTurns(v: ViewContext): string[] {
     ].filter(Boolean).join('  ');
     lines.push(`${marker} ${colorize(`#${number} ${clock(turn.at)}`, theme.secondary)}  ${prompt}  ${colorize(meta, theme.secondary)}`);
   }
+  // turnCount tracks the full session, not just the parser's retained suffix.
+  const omitted = transcript.turnCount - recent.length;
+  if (omitted > 0) lines.push(dim(v, `  +${omitted}`));
   return lines;
 }

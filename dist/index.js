@@ -5604,7 +5604,7 @@ function subagentsDir(transcriptPath) {
 async function readMeta(path6) {
   try {
     const meta = JSON.parse(await readFile11(path6, "utf-8"));
-    return meta && typeof meta === "object" ? meta : null;
+    return meta && typeof meta === "object" && !Array.isArray(meta) ? meta : null;
   } catch {
     return null;
   }
@@ -5640,6 +5640,9 @@ function applyNotification(agent, notified) {
 }
 var STATUS_ORDER = { running: 0, stale: 1, failed: 2, done: 3 };
 async function listSubagents(transcriptPath, now = Date.now(), limit = MAX_SUBAGENTS, notifications = /* @__PURE__ */ new Map()) {
+  limit = Math.trunc(limit);
+  if (!(limit > 0))
+    return [];
   const dir = subagentsDir(transcriptPath);
   let files;
   try {
@@ -5651,9 +5654,19 @@ async function listSubagents(transcriptPath, now = Date.now(), limit = MAX_SUBAG
   const withMtime = await Promise.all(
     bases.map(async (base) => ({ base, mtime: (await stat11(join8(dir, `${base}.jsonl`)).catch(() => null))?.mtimeMs }))
   );
-  const recent = withMtime.filter((x) => x.mtime !== void 0).sort((a, b) => b.mtime - a.mtime).slice(0, limit);
-  const scanned = await Promise.all(recent.map(({ base, mtime }) => scanOne(dir, base, mtime, now)));
-  return scanned.filter((a) => a !== null).map((a) => applyNotification(a, notifications.get(a.id))).sort(
+  const recent = withMtime.filter((x) => x.mtime !== void 0).sort((a, b) => b.mtime - a.mtime);
+  const scanned = [];
+  let offset = 0;
+  while (offset < recent.length && scanned.length < limit) {
+    const batch = recent.slice(offset, offset + limit - scanned.length);
+    offset += batch.length;
+    const results = await Promise.all(batch.map(({ base, mtime }) => scanOne(dir, base, mtime, now)));
+    for (const agent of results) {
+      if (agent)
+        scanned.push(applyNotification(agent, notifications.get(agent.id)));
+    }
+  }
+  return scanned.sort(
     (a, b) => STATUS_ORDER[a.status] - STATUS_ORDER[b.status] || (b.startedAt ?? 0) - (a.startedAt ?? 0)
   );
 }
@@ -5727,6 +5740,9 @@ function renderTurns(v) {
     ].filter(Boolean).join("  ");
     lines.push(`${marker} ${colorize(`#${number} ${clock(turn.at)}`, theme.secondary)}  ${prompt}  ${colorize(meta, theme.secondary)}`);
   }
+  const omitted = transcript.turnCount - recent.length;
+  if (omitted > 0)
+    lines.push(dim(v, `  +${omitted}`));
   return lines;
 }
 

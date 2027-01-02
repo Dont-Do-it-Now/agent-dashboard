@@ -106,6 +106,27 @@ describe('renderPaneView', () => {
     expect(lines[1]).toMatch(/^ {2}#2 .*\/ship {2}0s/);
   });
 
+  it('turns: reports every omitted older turn including parser retention truncation', async () => {
+    await writeJsonl(SESSION, Array.from({ length: 63 }, (_, i) => ({
+      type: 'user', timestamp: ts(i), message: { content: `synthetic prompt ${i + 1}` },
+    })));
+    const lines = strip(await render('turns')).split('\n');
+    expect(lines[0]).toContain('Turns · 63');
+    expect(lines).toHaveLength(22);
+    expect(lines[1]).toMatch(/#63 .*synthetic prompt 63/);
+    expect(lines[20]).toMatch(/#44 .*synthetic prompt 44/);
+    expect(lines[21]).toBe('  +43');
+  });
+
+  it('turns: no omitted marker for exactly twenty turns', async () => {
+    await writeJsonl(SESSION, Array.from({ length: 20 }, (_, i) => ({
+      type: 'user', timestamp: ts(i), message: { content: `synthetic prompt ${i + 1}` },
+    })));
+    const lines = strip(await render('turns')).split('\n');
+    expect(lines).toHaveLength(21);
+    expect(lines.at(-1)).toMatch(/#1 .*synthetic prompt 1/);
+  });
+
   it('agents: running subagent with model and tool', async () => {
     const out = strip(await render('agents', Date.parse(ts(6))));
     expect(out).toContain('Agents · 1 running · 1');
