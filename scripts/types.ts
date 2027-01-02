@@ -1111,6 +1111,8 @@ export interface ParsedTranscript {
   runningToolIds: Set<string>;
   /** Last completed TodoWrite input (for extractTodoProgress) */
   lastTodoWriteInput: unknown;
+  /** Derived summary of the last successful normalized TodoWrite; optional for external fixtures. */
+  lastTodoProgress?: TodoProgressData | null;
   /** Active agent (Task) tool IDs */
   activeAgentIds: Set<string>;
   /** Completed agent count */

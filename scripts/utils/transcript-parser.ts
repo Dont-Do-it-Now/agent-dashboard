@@ -82,6 +82,7 @@ function createParsedTranscript(): ParsedTranscript {
     completedToolCount: 0,
     runningToolIds: new Set(),
     lastTodoWriteInput: null,
+    lastTodoProgress: null,
     activeAgentIds: new Set(),
     completedAgentCount: 0,
     tasks: new Map(),
@@ -335,7 +336,8 @@ function processEntries(
           // Track pending TaskCreate/TaskUpdate for deferred application on result
           if (block.name === 'TaskCreate') {
             const input = block.input as { subject?: string; status?: string } | undefined;
-            if (input?.subject) {
+            if (typeof input?.subject === 'string' && input.subject &&
+                (input.status == null || typeof input.status === 'string')) {
               const seqId = String(existing.nextTaskId);
               existing.nextTaskId++;
               existing.pendingTaskCreates.set(block.id, {
@@ -346,11 +348,11 @@ function processEntries(
             }
           } else if (block.name === 'TaskUpdate') {
             const input = block.input as { taskId?: string; status?: string; subject?: string } | undefined;
-            if (input?.taskId) {
+            if (typeof input?.taskId === 'string' && input.taskId) {
               existing.pendingTaskUpdates.set(block.id, {
                 taskId: input.taskId,
-                status: input.status,
-                subject: input.subject,
+                status: typeof input.status === 'string' ? input.status : undefined,
+                subject: typeof input.subject === 'string' ? input.subject : undefined,
               });
             }
           }
@@ -425,8 +427,9 @@ function processEntries(
 
           // Track last completed TodoWrite
           const tool = existing.toolUses.get(block.tool_use_id);
-          if (tool?.name === 'TodoWrite') {
+          if (tool?.name === 'TodoWrite' && !block.is_error) {
             existing.lastTodoWriteInput = tool.input;
+            existing.lastTodoProgress = summarizeTodoInput(tool.input);
           }
 
           if (isMain) trackToolResult(existing, block, tool, Number.isFinite(at) ? at : Date.now());
@@ -644,7 +647,7 @@ function accountTokens(existing: ParsedTranscript, entry: TranscriptEntry, isMai
  * ParsedTranscript's initialized fields discards older state instead of resuming
  * from a shape the current code does not expect.
  */
-const STATE_SIGNATURE = `${VERSION}:file-identity-v3:${Object.keys(createParsedTranscript()).sort().join(',')}`;
+const STATE_SIGNATURE = `${VERSION}:file-identity-v4:${Object.keys(createParsedTranscript()).sort().join(',')}`;
 
 function stateCachePath(transcriptPath: string): string {
   return fileCachePath(`transcript-${hashToken(transcriptPath)}.json`);
@@ -807,7 +810,7 @@ function retainToolInput(name: string, input: unknown): unknown {
     case 'Task':
       return { description: inp.description, subagent_type: inp.subagent_type, model: inp.model };
     case 'TodoWrite':
-      return { todos: inp.todos };
+      return { todos: Array.isArray(inp.todos) ? normalizedTodoList(inp.todos) : undefined };
     case 'Bash':
     case 'Monitor':
       return typeof inp.description === 'string' ? { description: inp.description } : undefined;
@@ -897,69 +900,65 @@ export function normalizeTaskStatus(status: string): string {
   }
 }
 
-/**
- * Extract TodoWrite progress from incrementally tracked lastTodoWriteInput.
- * O(t) where t = number of todos in the last TodoWrite (typically <20).
- */
-export function extractTodoProgress(
-  transcript: ParsedTranscript
-): {
-  current?: { content: string; status: 'in_progress' | 'pending' };
-  completed: number;
-  total: number;
-} | null {
-  const lastTodoWrite = transcript.lastTodoWriteInput;
-  if (!lastTodoWrite || typeof lastTodoWrite !== 'object') {
-    return null;
+/** Only string labels and statuses are accepted from untrusted transcript JSON. */
+function validTodoRow(value: unknown): value is { content: string; status?: string | null } {
+  return isRecord(value) && typeof value.content === 'string' &&
+    (value.status == null || typeof value.status === 'string');
+}
+
+function normalizedTodoList(todos: unknown[]): TodoItem[] {
+  const result: TodoItem[] = [];
+  for (const todo of todos) {
+    if (!validTodoRow(todo)) continue;
+    result.push({ content: todo.content, status: normalizeTaskStatus(todo.status ?? 'pending') });
   }
-
-  const input = lastTodoWrite as { todos?: Array<{ content: string; status: string }> };
-  if (!Array.isArray(input.todos)) {
-    return null;
-  }
-
-  const todos = input.todos;
-  const completed = todos.filter((t) => normalizeTaskStatus(t.status) === 'completed').length;
-  const total = todos.length;
-  const current = todos.find((t) => {
-    const s = normalizeTaskStatus(t.status);
-    return s === 'in_progress' || s === 'pending';
-  });
-
-  return {
-    current: current
-      ? {
-          content: current.content,
-          status: normalizeTaskStatus(current.status) as 'in_progress' | 'pending',
-        }
-      : undefined,
-    completed,
-    total,
-  };
+  return result;
 }
 
 /**
- * Extract task progress from incrementally tracked tasks Map.
- * O(t) where t = number of tasks (typically <20).
+ * Extract TodoWrite progress from the last successful update.
+ * One traversal, no temporary list; use the same validated rows and
+ * missing-status rule as the full todos pane.
  */
-export function extractTaskProgress(
-  transcript: ParsedTranscript
-): TodoProgressData | null {
+function summarizeTodoInput(input: unknown): TodoProgressData | null {
+  if (!isRecord(input) || !Array.isArray(input.todos)) return null;
+  let completed = 0, total = 0;
+  let current: TodoProgressData['current'];
+  for (const todo of input.todos) {
+    if (!validTodoRow(todo)) continue;
+    total++;
+    const status = normalizeTaskStatus(todo.status ?? 'pending');
+    if (status === 'completed') completed++;
+    else if (!current && (status === 'in_progress' || status === 'pending')) {
+      current = { content: todo.content, status };
+    }
+  }
+  return { current, completed, total };
+}
+
+export function extractTodoProgress(transcript: ParsedTranscript): TodoProgressData | null {
+  // The statusline is commonly a fresh process. Persist this summary with
+  // the validated TodoWrite input and compute it only on a successful
+  // update. Older/external in-memory fixtures without the derived value
+  // still use the same defensive traversal.
+  const summary = transcript.lastTodoProgress;
+  if (summary === undefined) return summarizeTodoInput(transcript.lastTodoWriteInput);
+  if (summary === null) return null;
+  return { ...summary, current: summary.current ? { ...summary.current } : undefined };
+}
+
+/** Extract task progress directly from the validated task map. */
+export function extractTaskProgress(transcript: ParsedTranscript): TodoProgressData | null {
   if (transcript.tasks.size === 0) return null;
-
-  const all = [...transcript.tasks.values()];
-  const completed = all.filter((t) => t.status === 'completed').length;
-  const current = all.find(
-    (t) => t.status === 'in_progress' || t.status === 'pending'
-  );
-
-  return {
-    current: current
-      ? { content: current.subject, status: current.status as 'in_progress' | 'pending' }
-      : undefined,
-    completed,
-    total: all.length,
-  };
+  let completed = 0;
+  let current: TodoProgressData['current'];
+  for (const task of transcript.tasks.values()) {
+    if (task.status === 'completed') completed++;
+    else if (!current && (task.status === 'in_progress' || task.status === 'pending')) {
+      current = { content: task.subject, status: task.status };
+    }
+  }
+  return { current, completed, total: transcript.tasks.size };
 }
 
 /**
@@ -1068,9 +1067,7 @@ export function extractTodoList(transcript: ParsedTranscript): TodoItem[] {
   if (transcript.tasks.size > 0) {
     return [...transcript.tasks.values()].map((t) => ({ content: t.subject, status: t.status }));
   }
-  const input = transcript.lastTodoWriteInput as { todos?: Array<{ content?: unknown; status?: unknown }> } | null;
-  if (!input || !Array.isArray(input.todos)) return [];
-  return input.todos
-    .filter((t) => typeof t.content === 'string')
-    .map((t) => ({ content: t.content as string, status: normalizeTaskStatus(String(t.status ?? 'pending')) }));
+  const input = transcript.lastTodoWriteInput;
+  if (!isRecord(input) || !Array.isArray(input.todos)) return [];
+  return normalizedTodoList(input.todos);
 }

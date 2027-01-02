@@ -413,6 +413,68 @@ describe('transcript-parser', () => {
     });
   });
 
+  describe('local todo display validation', () => {
+    it('keeps valid todo rows and consistent counts in both progress and pane', async () => {
+      await writeTranscript([
+        {type:'assistant',message:{content:[{type:'tool_use',id:'t',name:'TodoWrite',input:{todos:[
+          null, 4, {content:{unsafe:true},status:'pending'}, {content:'bad status',status:{}},
+          {content:'completed',status:'done',extra:{discard:'large irrelevant field'}}, {content:'missing status'}, {content:'running',status:'running'},
+          {content:'unknown status',status:'custom'}
+        ]}}]}},
+        {type:'user',message:{content:[{type:'tool_result',tool_use_id:'t'}]}},
+      ]);
+      const {parseTranscript,extractTodoProgress,extractTodoList}=await import('../utils/transcript-parser.js');
+      const result=(await parseTranscript(TEST_FILE))!;
+      expect(extractTodoProgress(result)).toEqual({current:{content:'missing status',status:'pending'},completed:1,total:4});
+      expect(result.lastTodoWriteInput).toEqual({todos:[
+        {content:'completed',status:'completed'},{content:'missing status',status:'pending'},
+        {content:'running',status:'in_progress'},{content:'unknown status',status:'custom'}
+      ]});
+      expect(extractTodoList(result)).toEqual([
+        {content:'completed',status:'completed'},{content:'missing status',status:'pending'},
+        {content:'running',status:'in_progress'},{content:'unknown status',status:'custom'}
+      ]);
+      const fallback={...result,lastTodoProgress:undefined,lastTodoWriteInput:{todos:[null,{content:'raw',status:'running'}]}};
+      expect(extractTodoProgress(fallback)).toEqual({current:{content:'raw',status:'in_progress'},completed:0,total:1});
+      expect(extractTodoList(fallback)).toEqual([{content:'raw',status:'in_progress'}]);
+      const copy=extractTodoProgress(result)!;
+      copy.completed=99;copy.current!.content='caller mutation';
+      expect(extractTodoProgress(result)).toEqual({current:{content:'missing status',status:'pending'},completed:1,total:4});
+      vi.resetModules();
+      const reopened=await import('../utils/transcript-parser.js');
+      const persisted=await reopened.parseTranscript(TEST_FILE);
+      expect(reopened.extractTodoProgress(persisted!)).toEqual({current:{content:'missing status',status:'pending'},completed:1,total:4});
+    });
+
+    it('keeps a valid task when malformed create and update fields are mixed with it', async () => {
+      await writeTranscript([
+        {type:'assistant',message:{content:[
+          {type:'tool_use',id:'a',name:'TaskCreate',input:{subject:'kept',status:'running'}},
+          {type:'tool_use',id:'bad',name:'TaskCreate',input:{subject:{invalid:1},status:'pending'}}
+        ]}},
+        {type:'user',message:{content:[{type:'tool_result',tool_use_id:'a'},{type:'tool_result',tool_use_id:'bad'}]}},
+        {type:'assistant',message:{content:[{type:'tool_use',id:'b',name:'TaskUpdate',input:{taskId:'1',subject:{invalid:2},status:{invalid:3}}}]}},
+        {type:'user',message:{content:[{type:'tool_result',tool_use_id:'b'}]}},
+      ]);
+      const {parseTranscript,extractTodoList,extractTaskProgress}=await import('../utils/transcript-parser.js');
+      const result=(await parseTranscript(TEST_FILE))!;
+      expect(extractTodoList(result)).toEqual([{content:'kept',status:'in_progress'}]);
+      expect(extractTaskProgress(result)).toEqual({current:{content:'kept',status:'in_progress'},completed:0,total:1});
+    });
+
+    it('does not replace the previous successful todo list with a failed tool result', async () => {
+      await writeTranscript([
+        {type:'assistant',message:{content:[{type:'tool_use',id:'t1',name:'TodoWrite',input:{todos:[{content:'kept',status:'pending'}]}}]}},
+        {type:'user',message:{content:[{type:'tool_result',tool_use_id:'t1'}]}},
+        {type:'assistant',message:{content:[{type:'tool_use',id:'t2',name:'TodoWrite',input:{todos:[{content:'failed',status:'completed'}]}}]}},
+        {type:'user',message:{content:[{type:'tool_result',tool_use_id:'t2',is_error:true}]}},
+      ]);
+      const {parseTranscript,extractTodoList}=await import('../utils/transcript-parser.js');
+      const result=(await parseTranscript(TEST_FILE))!;
+      expect(extractTodoList(result)).toEqual([{content:'kept',status:'pending'}]);
+    });
+  });
+
   describe('extractTaskProgress', () => {
     it('should return null when no TaskCreate calls', async () => {
       await writeTranscript([
